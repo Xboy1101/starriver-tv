@@ -1,18 +1,18 @@
 {
- "versionCode": 51,
- "versionName": "2.3.15",
+ "versionCode": 52,
+ "versionName": "2.3.16",
  "forceUpdate": false,
- "releaseNote": "并入 Muse 二审的 10 项修复：jsDelivr 404 不再短路兜底渠道、下载体积上限、自动检查失败可重试、release.sh 失败退出码修正、gradlew 可执行位恢复",
- "apkUrl": "https://github.com/Xboy1101/starriver-tv/releases/download/v2.3.15/StarRiverTV-v2.3.15-release-universal.apk",
- "sha256": "85d6db5e388ebd4046c78f18ee640323b0bb521f45d0210c67c1f2fd5090c20b",
+ "releaseNote": "播放器专项 18 项修复：4K HEVC HDR/杜比视界黑屏（硬解档固定核心渲染器、兼容轨自动重选、周期黑屏降级阶梯、Surface 生命周期、IJK 探测参数）",
+ "apkUrl": "https://github.com/Xboy1101/starriver-tv/releases/download/v2.3.16/StarRiverTV-v2.3.16-release-universal.apk",
+ "sha256": "6f5a934a845b395117d3273a43cb505e5b017dc89725453deff4edf14b3036df",
  "apks": {
   "universalGenericNormal": {
-   "url": "https://github.com/Xboy1101/starriver-tv/releases/download/v2.3.15/StarRiverTV-v2.3.15-release-universal.apk",
-   "sha256": "85d6db5e388ebd4046c78f18ee640323b0bb521f45d0210c67c1f2fd5090c20b"
+   "url": "https://github.com/Xboy1101/starriver-tv/releases/download/v2.3.16/StarRiverTV-v2.3.16-release-universal.apk",
+   "sha256": "6f5a934a845b395117d3273a43cb505e5b017dc89725453deff4edf14b3036df"
   },
   "universalGenericPython": {
-   "url": "https://github.com/Xboy1101/starriver-tv/releases/download/v2.3.15/StarRiverTV-v2.3.15-release-universal-python.apk",
-   "sha256": "ad6ee42ae0a78beeb220a9fda0bdc994b331d74a4030f11b729a85672e3d1c49"
+   "url": "https://github.com/Xboy1101/starriver-tv/releases/download/v2.3.16/StarRiverTV-v2.3.16-release-universal-python.apk",
+   "sha256": "bd5d3f58816e449c5e767b6576e2c8f8795555480307c3debb5660a4d926d6cc"
   }
  }
 }

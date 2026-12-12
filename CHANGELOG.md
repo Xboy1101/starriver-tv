@@ -2,6 +2,53 @@
 
 本文件顶部是本分支（星河 TV）的变更；下方「上游历史」保留 Summer TV v1.0.17 – v1.0.24 的原始记录，供追溯。
 
+## v2.3.16（播放器专项：18 项修复，治 4K HEVC HDR / 杜比视界黑屏）
+
+起因：电视盒子播 4K HEVC HDR / 杜比视界黑屏（手机能播），由此做播放器专项审计，共 18 个问题（黑屏 6、卡死 4、功能错 5、小问题 3）。
+
+- 合入底座：审核包基于 **v2.3.14**，本版只取其中的播放器文件，合到 **v2.3.15** 上，v2.3.15 的 10 项更新链路修复（B1–B10）原样保留，未被回退。
+- 边界：盒子无杜比视界授权、硬解不支持 Main10 属硬件限制，代码补不了。
+- 审核方未跑完整 Gradle 构建、未真机验证；构建与单元测试由发版方补齐（见本节末）。
+
+- **P-01**：Exo「硬解」档固定核心渲染器优先（MODE_ON）、软解档固定 FFmpeg 优先，不再读全局扩展模式；非法存储值回 MODE_ON，FFmpeg 不再抢 4K 视频解码，DTS 音频仍由扩展兜底。
+- **P-02**：轨道选择记录选中轨编码/分辨率/HDR 色彩信息与支持状态；选中 DV 轨且存在兼容基础层时自动重选兼容轨；无任何受支持视频轨时明确报错触发降级，不再有声黑下去。按设备能力设 maxVideoSize/Bitrate 未做（需逐设备能力数据 + 真机验证，一刀切会误伤能播的设备）。
+- **P-03**：黑屏检测改周期检测（确认出画前每 2 秒），覆盖 Exo/IJK/系统；暂停/隐藏/缓冲时重排不消费；累计「播放中位置推进但无画面」满 6 秒才降级。出画后的中途解码卡死/seek 后黑屏无可靠信号，未覆盖。
+- **P-04**：降级阶梯扩展为 HW/ON → HW/OFF 纯硬解 → HW Texture → IJK 软解 → Exo 软解 → 系统；DASH 同时跳过 IJK 与系统。IJK 硬解档未设：部分盒子 IJK 硬解灰屏且首帧/位置检测查不出来（默认软解正源于此）。
+- **P-05**：Surface 生命周期补齐（created/changed 挂载、destroyed/release 解绑置空、attach 时 surface 已就绪立即挂载、PlayerView 先挂载后 init 补挂、replay 后重挂）；不再固定 RGBA_8888 挡 HDR 直出。
+- **P-06**：IJK 探测参数点播提高到 5 秒/5MB、直播保持 1 秒/1MB；用户配置写了的 analyzeduration/probesize/framedrop 不再被覆盖。
+- **P-07**：Exo 非兼容错误无限重试修复——`setDataSource()` 不再清重试计数，错误到上限必须上抛，代理重试能逐个试完。
+- **P-08**：起播看门狗暂停/隐藏时重排（上限 180 次）；已进播放态但无首帧时转入黑屏周期检测，不直接放行。
+- **P-09**：点播 LoadControl 加时长+字节双上限（15s/30s/48MB，快速起播保留 1 秒开播阈值，直播短缓冲不变）。数值需目标盒子实测后再调。
+- **P-10**：播放器封装全面判空；IJK release 用局部变量防误放新 player；IjkmPlayer 不再污染调用方 headers、出错误后不继续 prepare；BaseVideoView.release 不再被 idle 状态短路。
+- **P-11**：降级模式写全局默认需真出画 + 位置推进 + 稳定满 30 秒，复查 6 次不满足则放弃持久化，特殊片源不再污染整机默认。
+- **P-12**：Exo 实例复用时 init 前释放旧 player，release 清空 factory/selector/loadControl/source，轨道 override 不残留到下一条。
+- **P-13**：IJK/系统错误保留原始 what/extra 并纳入降级入口（IO/超时走换线）；纯音频错误且画面已出不降级视频模式；错误分类去掉裸 codec/surface 关键词误判。
+- **P-14**：headers 每次起播复制更新，同 URL 换签名后降级重播不再用旧 headers；模式 key 含扩展模式与 IJK 档。
+- **P-15**：媒体源类型按 Uri path 扩展名判断，query 里的 .mpd/m3u8 字样不再误判；forceProgressive 改单次请求参数，不再是单例全局标志；Progressive 与回退路径统一 extractors 配置（含 HDMV DTS flag）。
+- **P-16**：Hawk 渲染器/模式/偏好存储值钳制，设置页不再越界；IJK codec 空列表守卫；模式标签补 IJK/纯硬解。
+- **P-17**：PlayerView 切回默认缩放恢复视频原始比例，裁剪模式防除零。
+- **P-18**：PlayerHelper 单参 updateCfg 委托完整版（处理 IJK/scale）；过时注释修正；Exo FD 数据源明确报错并清旧 source；duration/position 的 TIME_UNSET 归一化为 0。
+
+验证：改动 Java 文件 javac 语法检查（缺符号错误除外）；diff 通读。真机必验：盒子上 4K HEVC HDR10、DV Profile 5、DV Profile 8.1、DTS 音轨、弱网高码率五组样本的选中轨/解码器/首帧/降级行为；非兼容网络错误只重试一次后上抛；起播后暂停/切后台恢复看门狗与黑屏检测仍执行；连续切换不同编码/音轨/字幕轨道 override 不残留。
+
+## v2.3.15 审计修复（2026-12-12，基于上游 v2.3.14，版本号未动）
+
+审计报告见 `~/workspace/starriver-tv-review/review-v2.3.14-20261212.md`。审计上游 v2.3.10 → v2.3.14 的增量找出 10 个新问题（B1–B10），已全部修完；34 项旧修复（J1–J13、U1–U8、V1–V13）与 media3 1.11.1 在上游的并入经核对与 SRTV 完全一致（仅 JsSpider 一处多重 catch 编译修正不同），无漏修、无回归。以下为代码级修复（审核方：未跑完整 Gradle 构建、未真机验证）。
+本版由发版方合入到 **v2.3.15 底座**上：审核包基于 v2.3.14，只取其中的播放器文件，v2.3.15 的 10 项更新链路修复（B1–B10）原样保留。构建与单元测试由发版方补齐。
+
+- **B1（U3 回归，上游 e9e52a4/e7814ca 引入）**：`release.sh` 建 Release 失败又变回 `sys.exit(0)`，上传失败也不退出，校验只警告——v2.3.11 CHANGELOG 声称"改为非零退出"与代码不符。本次真正修好：建 Release 失败 exit 1，任一资产上传失败 exit 1；自建服务器三个文件非 200 即失败，SRTV Release 资产非 302 即失败。
+- **B2**：`UpdateChecker` 主渠道 jsDelivr 一 404 就直接判"没有新版本"，兜底渠道永远没机会——新版刚推送时 jsDelivr 缓存滞后 404 正是兜底该生效的时候。改为：404 只记"本渠道无清单"，继续试下一个渠道；全部渠道都无结论才报检查失败。
+- **B3**：上游某次提交去掉了 `gradlew` 的可执行位（100755 → 100644），fresh clone 后 `./gradlew` 直接 Permission denied。已恢复。
+- **B4**：`UpdateDownloader` 下载无体积上限，异常镜像可无限灌包。加 256MB 上限（Content-Length 超限或下载中途超限都换下一个镜像）。
+- **B5**：`UpdateManager.checkOnHome` 启动时断网失败后，本进程内不再自动重试。检查失败时复位 `autoCheckStarted`，下次回到首页再试。
+- **B6/B7**：`LayoutScrollChildTest` 里 `NestedScrollView` 重复写了两遍（第二遍 `.replace(".", ".")` 是 no-op），已删；下载进度回调包 try/catch，Activity 销毁中途不抛错。
+- **B8（SRTV 适配）**：合并后 `release.sh` 仍指向上游（GH_REPO、推 origin、Release 建在上游），在 SRTV 跑它会发到上游去。已改回 SRTV：GH_REPO=Xboy1101/SRTV，只推 srtv，Release 建在 SRTV，jsDelivr 刷新 SRTV 清单。
+- **B9**：jsDelivr purge 只试一次且不验返回状态。恢复 3 次重试 + 验 `"status": "finished"`，失败只警告。
+- **B10（说明）**：`UpdateManager` 注释声称的"首次使用声明"流程在代码里根本不存在（全仓无声明/隐私同意逻辑），注释已改回实情；不新增声明流程（产品决策）。
+- **SRTV 更新渠道说明**：主渠道仍为 SRTV jsDelivr 清单；兜底渠道新增 `update_check_url_fallback`，SRTV 暂无 Release，兜底先用上游 starriver-tv 的清单（与主渠道同一版本）；SRTV 有 Release 后改回 SRTV。`update.json` 取上游 v2.3.14（apkUrl 仍指向上游 Release 资产）。
+
+验证：改动的 4 个 Java 文件 javac 语法检查通过（缺符号错误除外）；`release.sh` 经 `bash -n`，三段内嵌 Python 经 `py_compile`；上游 v2.3.14 APK 实测 sha256 与 update.json 一致，签名证书指纹 375dae37… 与声称一致。真机必验：应用内更新全流程（双渠道、404 兜底、下载取消、未授权安装引导）、release.sh 全流程（待 dsh 在发版机上跑）。
+
 ## v2.3.15（10 项新审计修复：更新链路为主）
 
 审计报告见 `~/workspace/starriver-tv-review/review-v2.3.14-20261212.md`。审计上游 v2.3.10 → v2.3.14 的增量找出 10 个新问题（B1–B10），已全部修完；34 项旧修复（J1–J13、U1–U8、V1–V13）与 media3 1.11.1 在上游的并入经核对与 SRTV 完全一致（仅 JsSpider 一处多重 catch 编译修正不同），无漏修、无回归。以下为代码级修复。原审核记录写「未跑完整 Gradle 构建、未真机验证」——构建与单元测试由发版方补齐（见本节末），真机仍需回归。
