@@ -14,7 +14,10 @@
 #   5. 更新下载页 index.html（版本/大小/SHA-256/更新记录）
 #   6. git 提交并推送到 origin（上游 starriver-tv 的 main）
 #   7. 建上游 GitHub Release 并上传两个 APK + update.json（清单资产）
-#   8. 校验所有对外地址
+#   8. 镜像代码到 Gitee（main + tags，失败只警告；补推用 scripts/mirror-gitee.sh）
+#   9. 同步 Gitee Release 附件（同 tag Release + 两个 APK；代码镜像未成功时另同步
+#      update.json 到 Gitee main；令牌读环境变量 GITEE_TOKEN，没设或失败只警告不阻断）
+#  10. 校验所有对外地址
 #
 # 依赖：gradle/jdk/sdk 走 .buildenv；GitHub token 从 ~/.git-credentials 或
 #       GITHUB_TOKEN 环境变量读取（不写进仓库），且须有 Xboy1101/starriver-tv 的 Release 写权限
@@ -38,6 +41,7 @@ if [ -f "$DEPLOY_ENV" ]; then
     DEPLOY_HOST DEPLOY_PORT DEPLOY_USER DEPLOY_KEY DEPLOY_APK_DIR DEPLOY_UPDATE_SCRIPT
     PUBLIC_BASE DELIVER_DIR APK_INDEX_HTML BUILD_JAVA_HOME BUILD_ANDROID_HOME
     BUILD_GRADLE_USER_HOME GRADLE_BIN KNOWN_HOSTS_FILE GITHUB_TOKEN GITEE_RELEASE_BASE_URL GH_REPO
+    GITEE_REPO GITEE_REMOTE SYNC_GITEE GITEE_TOKEN
   )
   for _key in "${_DEPLOY_ENV_KEYS[@]}"; do
     if [[ ${!_key+x} ]]; then _PRESET_DEPLOY_ENV["$_key"]="${!_key}"; fi
@@ -175,8 +179,11 @@ SHA_NORMAL=$(sha256sum "$NORMAL" | cut -d' ' -f1)
 SHA_PYTHON=$(sha256sum "$PYTHON" | cut -d' ' -f1)
 SIZE_NORMAL=$(stat -c %s "$NORMAL")
 
-# 配置 Gitee 主源时，必须在发布流程开始前确认同 tag、同文件名的 Release 附件已上传。
-# 否则不能先推 update.json 再发现客户端下载地址是 404。
+# 配置 Gitee 主源时确认同 tag、同文件名的 Release 附件最终存在，避免 update.json
+# 指向 404。附件有两条到达路径，二选一即可：
+#   a) 已手工预传（此处预检 200）；
+#   b) 设了 GITEE_TOKEN，第 5.6 步会自动建 Release 并上传附件（预检缺失只警告）。
+# 两条都没有才 die：清单会把 Gitee 写成主源却永远 404。
 if [ -n "${GITEE_RELEASE_BASE_URL:-}" ]; then
   case "$GITEE_RELEASE_BASE_URL" in
     https://gitee.com/*/releases/download|https://gitee.com/*/releases/download/) ;;
@@ -186,7 +193,13 @@ if [ -n "${GITEE_RELEASE_BASE_URL:-}" ]; then
   for name in "$(basename "$NORMAL")" "$(basename "$PYTHON")"; do
     u="$GITEE_BASE/$name"
     code=$(curl -sS -o /dev/null -I -L --max-time 60 -w '%{http_code}' "$u" 2>/dev/null || echo 000)
-    [ "$code" = "200" ] && ok "$code  $u" || die "$code  $u（请先上传同 tag 的 Gitee Release 附件）"
+    if [ "$code" = "200" ]; then
+      ok "$code  $u"
+    elif [ -n "${GITEE_TOKEN:-}" ]; then
+      warn "$code  $u（附件尚不存在，第 5.6 步将用 GITEE_TOKEN 自动上传）"
+    else
+      die "$code  $u（未预传附件且未设 GITEE_TOKEN 自动上传：请预传、设 GITEE_TOKEN，或取消 GITEE_RELEASE_BASE_URL）"
+    fi
   done
 fi
 
@@ -462,6 +475,100 @@ elif [ "${SYNC_GITEE:-1}" != 1 ]; then
   warn "SYNC_GITEE=0，本次跳过 Gitee 代码镜像"
 else
   warn "未配置远程 $GITEE_REMOTE，跳过 Gitee 代码镜像（见 scripts/mirror-gitee.sh）"
+fi
+
+# ---------------------------------------------------------------- 5.6 Gitee Release 附件同步
+# 同步 update.json 到 Gitee 镜像仓库 main，并建同 tag Release 传两个 APK，
+# App 下载候选含 Gitee 源（国内直连，顺序见 UpdateMirrors）。
+# 令牌只从环境变量 GITEE_TOKEN 读（不进仓库、不进 deploy.env，须有 projects 权限）；
+# 没设或任何一步失败都只警告不阻断：GitHub 主渠道已完成，Gitee 滞后/缺失时
+# App 对 Gitee 地址拿到 404 会自动切 GitHub 直连/加速镜像。
+say "同步 Gitee 镜像（国内下载加速）"
+if [ -z "${GITEE_TOKEN:-}" ]; then
+  warn "未设 GITEE_TOKEN，跳过 Gitee 同步（App 仍可走 GitHub 直连/加速镜像）"
+elif [ "${RELEASED:-0}" != 1 ]; then
+  warn "GitHub Release 未完成，跳过 Gitee 同步"
+else
+  GITEE_REPO="${GITEE_REPO:-xboy1101/starriver-tv}" GITEE_CODE_MIRRORED="${GITEE_OK:-0}" \
+  python3 - "$VERSION" "$NOTE" "$NORMAL" "$PYTHON" "$REPO/update.json" <<'PY' \
+    || warn "Gitee 同步失败（不阻断发布；可稍后手工同步 update.json 与 Release 附件）"
+import base64, json, os, sys, urllib.error, urllib.parse, urllib.request, uuid
+
+version, note, normal, python_apk, manifest = sys.argv[1:6]
+token = os.environ["GITEE_TOKEN"]
+repo = os.environ.get("GITEE_REPO", "xboy1101/starriver-tv")
+api = "https://gitee.com/api/v5/repos/" + repo
+
+
+def call(method, path, form=None, timeout=120):
+    url = api + path + "?" + urllib.parse.urlencode({"access_token": token})
+    data = urllib.parse.urlencode(form).encode() if form is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers=(
+        {"Content-Type": "application/x-www-form-urlencoded"} if data else {}))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, {}
+
+
+# 1. update.json 同步到 main（App 的 Gitee 清单兜底渠道读 raw/main/update.json）
+if os.environ.get("GITEE_CODE_MIRRORED") == "1":
+    print("    Gitee 代码镜像已推送 main，update.json 随代码到达，跳过 API 同步（避免在 Gitee main 上产生分叉提交）")
+else:
+    content_b64 = base64.b64encode(open(manifest, "rb").read()).decode()
+    status, cur = call("GET", "/contents/update.json?ref=main")
+    if status == 200 and cur.get("sha"):
+        status, _ = call("PUT", "/contents/update.json", {
+            "content": content_b64, "sha": cur["sha"], "branch": "main",
+            "message": "update.json v%s (mirror from GitHub)" % version})
+    else:
+        status, _ = call("POST", "/contents/update.json", {
+            "content": content_b64, "branch": "main",
+            "message": "update.json v%s (mirror from GitHub)" % version})
+    if status not in (200, 201):
+        print("    Gitee update.json 同步失败 HTTP", status)
+        sys.exit(1)
+    print("    Gitee update.json 已同步（v%s）" % version)
+
+# 2. 同 tag Release（已存在则复用，只补缺失附件）
+tag = "v" + version
+status, rel = call("GET", "/releases/tags/" + tag)
+if status != 200:
+    status, rel = call("POST", "/releases", {
+        "tag_name": tag, "name": "StarRiverTV " + tag, "body": note,
+        "target_commitish": "main", "prerelease": "false"})
+    if status not in (200, 201):
+        print("    Gitee 创建 Release 失败 HTTP", status)
+        sys.exit(1)
+    print("    Gitee 已创建 Release", tag)
+else:
+    print("    Gitee Release 已存在，补传缺失的附件")
+
+have = {a.get("name") for a in rel.get("assets", [])}
+for path in (normal, python_apk):
+    name = os.path.basename(path)
+    if name in have:
+        print("    Gitee 已存在，跳过:", name)
+        continue
+    boundary = "----gitee" + uuid.uuid4().hex
+    payload = open(path, "rb").read()
+    body = (("--%s\r\n" % boundary).encode()
+            + ('Content-Disposition: form-data; name="file"; filename="%s"\r\n' % name).encode()
+            + b"Content-Type: application/octet-stream\r\n\r\n" + payload
+            + ("\r\n--%s--\r\n" % boundary).encode())
+    url = (api + "/releases/%s/attach_files?" % rel["id"]
+           + urllib.parse.urlencode({"access_token": token}))
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "Content-Type": "multipart/form-data; boundary=" + boundary})
+    try:
+        with urllib.request.urlopen(req, timeout=900) as r:
+            d = json.load(r)
+        print("    Gitee 已上传:", d.get("name"), d.get("browser_download_url"))
+    except Exception as e:
+        print("    Gitee 上传失败:", name, str(e)[:120])
+        sys.exit(1)
+PY
 fi
 
 # ---------------------------------------------------------------- 6. 校验

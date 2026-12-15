@@ -35,6 +35,7 @@ import java.net.URL;
 import java.net.URLDecoder;
 
 public class ImgUtil {
+    private static final Gson GSON = new Gson();
     public static int defaultWidth = 244;
     public static int defaultHeight = 320;
 
@@ -53,7 +54,7 @@ public class ImgUtil {
 
     public static Style initStyle() {
         String bStyle = ApiConfig.get().getHomeSourceBean().getStyle();
-        if(!bStyle.isEmpty()){
+        if(!TextUtils.isEmpty(bStyle)){
             try {
                 JSONObject jsonObject = new JSONObject(bStyle);
                 float ratio = (float) jsonObject.getDouble("ratio");
@@ -186,33 +187,44 @@ public class ImgUtil {
         }
     }
 
+    /** 取 url 中 marker 之后、下一个 '@' 之前的值（等价于 split(marker)[1].split("@")[0]，但不编译正则） */
+    private static String suffixValue(String url, String marker) {
+        int start = url.indexOf(marker) + marker.length();
+        int end = url.indexOf('@', start);
+        return end < 0 ? url.substring(start) : url.substring(start, end);
+    }
+
     /** 把带 @Referer= / @User-Agent= / @Headers= 等后缀的图片地址转换成 Glide 可用的 GlideUrl */
     public static Object getUrl(String url) {
+        if (url == null) return null;
         if (url.startsWith("data:")) return url;
         url = DefaultConfig.checkReplaceProxy(url);
 
         String header = null;
         String referer = null;
-        String ua = UA.random();
+        // UA 懒取：链接自带 @User-Agent= / @Headers= 时旧代码也白抽一次随机 UA
+        String ua = null;
         String cookie = null;
 
         if (url.contains("doubanio.com") && !url.contains("@Referer=") && !url.contains("@User-Agent=")) {
-            url += "@Referer=https://api.douban.com/@User-Agent=" + ua;
+            url += "@Referer=https://api.douban.com/@User-Agent=" + UA.random();
         }
 
-        //检查链接里面是否有自定义header
+        //检查链接里面是否有自定义header（indexOf 解析，不用 split 现场编译正则）
         if (url.contains("@Headers=")) {
-            header = url.split("@Headers=")[1].split("@")[0];
+            header = suffixValue(url, "@Headers=");
             try {
                 header = URLDecoder.decode(header, "UTF-8");
-            } catch (UnsupportedEncodingException e) {
+            } catch (UnsupportedEncodingException | IllegalArgumentException e) {
+                // 畸形 % 转义同样是站点不可信数据，解码失败就按原文继续，后面 JSON 解析再兜底
                 e.printStackTrace();
             }
         }
-        if (url.contains("@Cookie=")) cookie = url.split("@Cookie=")[1].split("@")[0];
-        if (url.contains("@User-Agent=")) ua = url.split("@User-Agent=")[1].split("@")[0];
-        if (url.contains("@Referer=")) referer = url.split("@Referer=")[1].split("@")[0];
-        url = url.split("@")[0];
+        if (url.contains("@Cookie=")) cookie = suffixValue(url, "@Cookie=");
+        if (url.contains("@User-Agent=")) ua = suffixValue(url, "@User-Agent=");
+        if (url.contains("@Referer=")) referer = suffixValue(url, "@Referer=");
+        int at = url.indexOf('@');
+        if (at >= 0) url = url.substring(0, at);
         if(TextUtils.isEmpty(url)) return null;
         /*   AuthInfo authInfo = new AuthInfo(url);
         url = authInfo.url; */
@@ -223,18 +235,29 @@ public class ImgUtil {
             builder.addHeader(HttpHeaders.AUTHORIZATION, authInfo.auth);
         }*/
 
+        boolean headerApplied = false;
         if (!TextUtils.isEmpty(header)) {
-            JsonObject jsonInfo = new Gson()
-                .fromJson(header, JsonObject.class);
-            for (String key: jsonInfo.keySet()) {
-                String val = jsonInfo.get(key)
-                    .getAsString();
-                builder.addHeader(key, val);
+            // @Headers 是站点返回的不可信数据：畸形 JSON / null / 嵌套对象不能让海报绑定崩溃，
+            // 解析失败就丢弃这组自定义头，回退到下面的 Cookie/UA/Referer 默认头
+            try {
+                JsonObject jsonInfo = GSON.fromJson(header, JsonObject.class);
+                if (jsonInfo != null) {
+                    for (String key : jsonInfo.keySet()) {
+                        if (jsonInfo.get(key).isJsonPrimitive()) {
+                            builder.addHeader(key, jsonInfo.get(key).getAsString());
+                        }
+                    }
+                    headerApplied = true;
+                }
+            } catch (RuntimeException e) {
+                e.printStackTrace();
             }
-        } else {
+        }
+        if (!headerApplied) {
             if (!TextUtils.isEmpty(cookie)) {
                 builder.addHeader(HttpHeaders.COOKIE, cookie);
             }
+            if (ua == null) ua = UA.random();
             if (!TextUtils.isEmpty(ua)) {
                 builder.addHeader(HttpHeaders.USER_AGENT, ua);
             } else {

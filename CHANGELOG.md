@@ -2,6 +2,39 @@
 
 本文件顶部是本分支（星河 TV）的变更；下方「上游历史」保留 Summer TV v1.0.17 – v1.0.24 的原始记录，供追溯。
 
+## v2.3.21（性能与包体积优化轮 + Gitee 国内下载源）
+
+来源：`SRTV修复版代码包`（基于 v2.3.20）。明细见下面的「优化轮」「Gitee 下载镜像接入」两节；
+本条目是发版记录，概括这一版实际进包的内容。
+
+**更新下载链路**
+- `.part` 跨进程续传：进程被杀/重启后接着下，不再从零；内容正确性由最终 SHA-256 兜底。
+- sha 校验纵深：清单 sha256 异常时下载前直接失败（原来会跳过校验把包交给安装器）。
+- 清单顶层 apkUrl/sha256 带空白不再被误判；清单读取限量 1MB、读超时 60→20 秒；缓冲 16→64KB。
+- **清单新增第三个渠道**：jsDelivr → GitHub Release → **Gitee raw**（发版脚本同步，滞后时兜底）。
+
+**启动与列表热路径**
+- UA 表改为首次读入内存后随机取（原来每张海报读一次 658K asset 且不关流）；图片后缀解析去掉正则。
+- EPG 预加载、启动缓存清理移出主线程；直播频道名正则预编译；asset 文本缓存并补关流；
+  RegexUtils 缓存并发安全且键含 flag；主题读取只读一次。
+
+**内存与崩溃**
+- `App.getp2p()` 只 catch Exception，磁力/荐片地址因 `UnsatisfiedLinkError` 直接崩 → 改 catch Throwable 走无 P2P 路径。
+- UserFragment 静态 View/Adapter 在 onDestroy 置空；EXOmPlayer 字幕 listener 设新摘旧；豆瓣缓存上限 256。
+
+**包体积：删 66 个文件（约 765KB 源文件）**
+- 未用资源 30 个（app_bg.png 367KB、fragment_model.xml 81KB、字体 79KB 等，引用核查为零）
+- minSdk 23 下被 -v21 恒覆盖的 6 个 base 资源
+- 死代码：BackupDialog/HomeIconDialog 两簇、SpiderJS、TLSSocketFactory、urlhttp 死簇 8 文件 + dec-0.1.2.jar、
+  acsbend 整包、若干无引用小类
+
+**发布脚本**
+- 新增 `GITEE_TOKEN` 自动同步：建同 tag Gitee Release、传两个 APK、镜像 update.json 到 Gitee main；
+  未设或失败只警告不阻断（GitHub 渠道已完成）。
+- 发版前校验 Gitee 附件最终存在（预传 或 自动上传二选一），避免清单指向 404。
+
+验证：单元测试 30 个测试类（含新增 MD5Test）/ 154 用例全通过；release 构建通过。真机未验证。
+
 ## v2.3.20（自动换源遮罩残留 + 候选详情请求竞态修复）
 
 来源：审核包 `v2.3.17-failover-state-guarded`，仅取其中 `PlayFragment` 的换源状态机修复，
@@ -106,6 +139,64 @@ v2.3.18 的搜索有界池、更新下载多镜像/Range、发布脚本加固等
 
 测试 128 → 140 用例（29 个测试类）。真机仍需回归：IJK/Exo 芯片解码、4K HEVC/HDR/DV、音轨字幕、线路切换、搜索页卡死恢复。
 
+## 优化轮（2026-12-13，版本号未动 2.3.17/53）
+
+只做安全、可论证的优化，不改用户可见行为。**代码级改动，未真机验证。**详细报告见审计记录。
+
+更新/下载链路收尾：
+- **.part 跨进程续传**：`cleanupOldApks` 原先连当前版本的 `.part` 一起删，进程被杀/重启后重新下载只能从零下几十 MB；改为保留当前版本 `.part`，内容对不对由最终 SHA-256 校验兜底（拼坏走逐源纯净重下）。
+- **sha 校验纵深**：清单 sha256 异常（长度非 64）时下载器原先会跳过校验直接把包交给安装器；改为下载前直接失败，尝试内也无条件校验。同版本缓存校验不过的旧包顺手删掉腾空间。
+- **顶层字段 trim**：清单顶层 apkUrl/sha256 带空白时不再被误判无效（+1 单测）。
+- 清单读取限量 1MB、读超时 60→20 秒（爬行源早点失败切渠道）；下载/校验缓冲 16KB→64KB；Gson 改静态单例。
+
+启动与列表热路径：
+- **UA 表内存缓存**：`UA.random()` 原先每张海报开一次 658K asset 读盘且不关流；改为首次整表读入内存（5406 条，格式实测），之后纯内存随机取。`ImgUtil.getUrl` 懒取 UA（自带 @User-Agent=/@Headers= 时不再白抽），后缀解析改 indexOf（不再 split 现场编译正则）。
+- **EPG 后台预加载**：136K JSON 解析从 Application.onCreate 主线程移到后台线程，建好整表再发布；首页不依赖它。
+- **启动缓存清理移后台**：递归删三个缓存目录不再堵主线程。
+- 直播频道名清理正则预编译复用（每条频道多次 replaceAll 现场编译）；asset 文本（js/lib）读后缓存且补关流/短读；RegexUtils 缓存改并发安全且键含 flag（旧实现同正则不同 flag 会串）并加上限；主题选择只读一次 Hawk；DoH 列表防重复 init 翻倍。
+
+内存与泄漏：
+- UserFragment 静态 View/Adapter 字段在 onDestroy 判等置空，不再钉住已销毁的 View 层级；HomeActivity 引用处加空判；豆瓣详情缓存加上限 256。
+- EXOmPlayer 字幕 listener 设新前先摘旧（同实例重试/重播时回调不再叠加）；BaseVideoView.initPlayer 防御性释放旧实例。
+- 附带崩溃修复：libp2p.so 已被 packaging 排除，`App.getp2p()` 只 catch Exception，播磁力/荐片地址会因 UnsatisfiedLinkError 直接崩；改为 catch Throwable 并记不可用，走无 P2P 路径。
+
+包体积清理（删 66 个文件，共 764,863 字节源文件）：
+- 未用资源 30 个（含 app_bg.png 367KB、fragment_model.xml 81KB、advent_pro 字体 79KB，引用全量核查为零，含动态拼接排查）。
+- minSdk 23 下被 -v21 版恒覆盖的 6 个 base 版资源。
+- 死代码：BackupDialog/HomeIconDialog 两簇（含布局）、SpiderJS、TLSSocketFactory、urlhttp 死簇 8 文件 + 其唯一使用的 dec-0.1.2.jar（98KB）、acsbendi 整包、若干无引用小类。
+- 播放器死代码 encodeSpaceChinese（唯一调用点早已注释）。
+
+未动的大项（需决策/实测，见报告）：三套 FFmpeg 并存（lib-decoder-ffmpeg aar 约 2.85MB 进包）、universal 双 ABI 分发策略、无 import 依赖（conscrypt 可能在为老盒子 TLS 兜底，勿盲删）、大图转 WebP、resConfigs、minify/shrinkResources、配置/jar 解析移后台线程、搜索解析移 convertResponse。
+
+## Gitee 下载镜像接入（2026-12-13，版本号未动 2.3.17/53）
+
+移动网络直连 GitHub 下载慢，新增 Gitee 镜像仓库 xboy1101/starriver-tv（公开）作国内下载源。**代码级改动，未真机验证。**
+
+- **APK 下载候选**：顺序改为 Gitee → GitHub 直连 → gh-proxy.com → ghfast.top，首选源记忆（只记下载速度达标的源）仍排最前。Gitee 源把上游 `releases/download/<tag>/<*.apk>` 地址改写为同 tag 同文件名的 Gitee 地址；清单等非 APK 地址不改写。慢速切换、Range 断点续传、SHA-256 校验、256MB 限流全部保留；Gitee 滞后/缺失时 404 立即切下一源。
+- **清单渠道**：新增 Gitee raw update.json 作第三兜底（jsDelivr → GitHub Release → Gitee raw）。Gitee 清单靠发版脚本同步、可能滞后，放最后避免滞后清单挡住新版。
+- **release.sh**：新增 Gitee 同步步（update.json 到镜像仓库 main + 同 tag Release + 两个 APK 附件），令牌只读环境变量 `GITEE_TOKEN`（须 projects 权限），没设或失败只警告不阻断 GitHub 主渠道。
+- 镜像仓库当前只有 update.json 与 Release 附件（令牌无 keys scope，未做代码全量镜像）；发版仍走上游 starriver-tv，Gitee 只是下载镜像。
+
+## 合并上游 v2.3.15–v2.3.17 + 更新链路复核（2026-12-13，版本号跟随上游 2.3.17/53）
+
+上游已先后并入我们的 B1–B10（v2.3.15）与播放器 18 项（v2.3.16），v2.3.17 并入源码复核 8 项（IJK 配置容错、清单 SHA-256 十六进制校验、发布脚本 6 项安全加固）。本次把上游合并回 SRTV：**慢速切换（fff361d）上游没有，合并版完整保留**——官方 2.3.17 直连爬行不切源，移动网络下载慢；合并版宽限 4 秒 + 连续 2 个 6 秒窗口低于 100KB/s 且剩余 >2MB 主动切源、Range 断点续传、首选源只记下载快的源。镜像清单仍为直连/gh-proxy.com/ghfast.top，未改顺序、未加新源。冲突处理：UpdateDownloader/UpdateChecker 取 SRTV 版（慢速切换 + 首选源语义），IjkmPlayer 取上游 IJKOptionParser 版，ExoMediaPlayer 错误码常量取上游 `ERROR_CODE_DECODING_FORMAT_UNSUPPORTED`（上游已编译通过的写法），release.sh 取上游版。
+
+复核新修两处（代码级，未真机验证）：
+
+- **flavor 兜底选包**：清单只发布 universal 两变体时，arm64/armeabi 的 python 变体原先落到顶层 normal 包（更新完丢 Python 运行时），改为兜底 universal 同 mode 包；hisense 变体 applicationId 不同、没有对应资产时原先会下载通用包装成另一个应用，改为判无效不提示。+2 个回归测试。
+- **release.sh 部署配置优先级**：注释声称环境变量优先于 deploy.env，但脚本无条件 source deploy.env 会覆盖环境变量；改为 source 前保存、source 后恢复环境变量原值（已用假 deploy.env 实测）。
+
+实测：官方 v2.3.17 universal APK（43,515,017 字节）下载后 SHA-256 与清单一致（a7035a66…）。真机必验：移动网络更新下载切源时机与进度不回退、python 版更新后仍为 python 包、取消下载可停。
+
+## 更新下载慢速切换（2026-12-12，基于 v2.3.14，版本号未动）
+
+移动网络上直连 GitHub 不失败、只是爬（有数据 trickle，readTimeout 不触发），旧逻辑只在失败时切镜像，下载就一直耗在直连上。**以下均为代码级修复，未跑完整 Gradle 构建、未真机验证，需移动网络真机实测。**
+
+- **慢速主动切换**：下载中监测吞吐，首字节后宽限 4 秒，每 6 秒一个测速窗口，连续 2 个窗口平均低于 100KB/s 且剩余超过 2MB，就主动掐掉切下一个源；切换时用 Range 断点续传（服务器不支持 Range 回 200 就用当前连接从头下），已下字节不丢。全部源都慢时按实测速度从快到慢再试一遍且不再因慢切换，用最快的源下完，不无限循环。
+- **拼源校验兜底**：多源拼字节后 SHA-256 不符（有源给了坏字节）时，逐源纯净重下（不拼源），坏镜像拖不死整个下载。
+- **镜像清单清理**：删除已连不上的 ghproxy.net，保留 gh-proxy.com、ghfast.top（2026-12-12 实测可用）；另测 7 个候选镜像（ghproxy.cc、gh-proxy.net、gh.ddlc.top、ghproxy.cfd、gh.imciel.com、github.moeyy.xyz、gh.api.99988866.xyz）均不可用，未加入。
+- **首选源记忆修正**：清单检查连通不再记为首选（小文件直连能通不代表大文件直连不爬）；只有下载成功且平均速度达到 100KB/s 的源才记为首选，下次优先。
+
 ## v2.3.17（源码复核 8 项：发布链路安全加固 + IJK 配置容错）
 
 审核报告：`docs/REVIEW-20261213.md`。以下为审核方结论，构建与测试由发版方补齐（见本节末）。
@@ -175,23 +266,6 @@ v2.3.18 的搜索有界池、更新下载多镜像/Range、发布脚本加固等
 - **SRTV 更新渠道说明**：主渠道仍为 SRTV jsDelivr 清单；兜底渠道新增 `update_check_url_fallback`，SRTV 暂无 Release，兜底先用上游 starriver-tv 的清单（与主渠道同一版本）；SRTV 有 Release 后改回 SRTV。`update.json` 取上游 v2.3.14（apkUrl 仍指向上游 Release 资产）。
 
 验证：改动的 4 个 Java 文件 javac 语法检查通过（缺符号错误除外）；`release.sh` 经 `bash -n`，三段内嵌 Python 经 `py_compile`；上游 v2.3.14 APK 实测 sha256 与 update.json 一致，签名证书指纹 375dae37… 与声称一致。真机必验：应用内更新全流程（双渠道、404 兜底、下载取消、未授权安装引导）、release.sh 全流程（待 dsh 在发版机上跑）。
-
-## v2.3.15（10 项新审计修复：更新链路为主）
-
-审计报告见 `~/workspace/starriver-tv-review/review-v2.3.14-20261212.md`。审计上游 v2.3.10 → v2.3.14 的增量找出 10 个新问题（B1–B10），已全部修完；34 项旧修复（J1–J13、U1–U8、V1–V13）与 media3 1.11.1 在上游的并入经核对与 SRTV 完全一致（仅 JsSpider 一处多重 catch 编译修正不同），无漏修、无回归。以下为代码级修复。原审核记录写「未跑完整 Gradle 构建、未真机验证」——构建与单元测试由发版方补齐（见本节末），真机仍需回归。
-
-- **B1（U3 回归，上游 e9e52a4/e7814ca 引入）**：`release.sh` 建 Release 失败又变回 `sys.exit(0)`，上传失败也不退出，校验只警告——v2.3.11 CHANGELOG 声称"改为非零退出"与代码不符。本次真正修好：建 Release 失败 exit 1，任一资产上传失败 exit 1；自建服务器三个文件非 200 即失败，SRTV Release 资产非 302 即失败。
-- **B2**：`UpdateChecker` 主渠道 jsDelivr 一 404 就直接判"没有新版本"，兜底渠道永远没机会——新版刚推送时 jsDelivr 缓存滞后 404 正是兜底该生效的时候。改为：404 只记"本渠道无清单"，继续试下一个渠道；全部渠道都无结论才报检查失败。
-- **B3**：上游某次提交去掉了 `gradlew` 的可执行位（100755 → 100644），fresh clone 后 `./gradlew` 直接 Permission denied。已恢复。
-- **B4**：`UpdateDownloader` 下载无体积上限，异常镜像可无限灌包。加 256MB 上限（Content-Length 超限或下载中途超限都换下一个镜像）。
-- **B5**：`UpdateManager.checkOnHome` 启动时断网失败后，本进程内不再自动重试。检查失败时复位 `autoCheckStarted`，下次回到首页再试。
-- **B6/B7**：`LayoutScrollChildTest` 里 `NestedScrollView` 重复写了两遍（第二遍 `.replace(".", ".")` 是 no-op），已删；下载进度回调包 try/catch，Activity 销毁中途不抛错。
-- **B8（SRTV 适配）**：合并后 `release.sh` 仍指向上游（GH_REPO、推 origin、Release 建在上游），在 SRTV 跑它会发到上游去。已改回 SRTV：GH_REPO=Xboy1101/SRTV，只推 srtv，Release 建在 SRTV，jsDelivr 刷新 SRTV 清单。
-- **B9**：jsDelivr purge 只试一次且不验返回状态。恢复 3 次重试 + 验 `"status": "finished"`，失败只警告。
-- **B10（说明）**：`UpdateManager` 注释声称的"首次使用声明"流程在代码里根本不存在（全仓无声明/隐私同意逻辑），注释已改回实情；不新增声明流程（产品决策）。
-- **SRTV 更新渠道说明**：主渠道仍为 SRTV jsDelivr 清单；兜底渠道新增 `update_check_url_fallback`，SRTV 暂无 Release，兜底先用上游 starriver-tv 的清单（与主渠道同一版本）；SRTV 有 Release 后改回 SRTV。`update.json` 取上游 v2.3.14（apkUrl 仍指向上游 Release 资产）。
-
-验证：本次由发版机补齐——`testUniversalGenericNormalReleaseUnitTest` 全通过、release 构建（签名 + R8）通过、`release.sh` 与实际发布流程跑通（双渠道清单均为本版本）。真机必验：应用内更新全流程（双渠道、404 兜底、下载取消、未授权安装引导）。
 
 ## v2.3.14（修：点 logo 进关于页闪退）
 

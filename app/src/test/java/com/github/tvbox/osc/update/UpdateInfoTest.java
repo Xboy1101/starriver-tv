@@ -59,6 +59,31 @@ public class UpdateInfoTest {
     }
 
     @Test
+    public void pythonFlavorFallsBackToUniversalPythonAsset() {
+        // 清单只发布 universal 两变体时，arm64 python 版不能落到顶层 normal 包
+        String json = "{\"versionCode\":19,"
+                + "\"apkUrl\":\"https://e.com/normal.apk\",\"sha256\":\"" + SHA_A + "\","
+                + "\"apks\":{"
+                + "\"universalGenericNormal\":{\"url\":\"https://e.com/normal.apk\",\"sha256\":\"" + SHA_A + "\"},"
+                + "\"universalGenericPython\":{\"url\":\"https://e.com/python.apk\",\"sha256\":\"" + SHA_B + "\"}}}";
+        UpdateInfo info = new Gson().fromJson(json, UpdateInfo.class);
+        info.selectVariant("arm64GenericPython");
+        assertTrue(info.isValid());
+        assertEquals("https://e.com/python.apk", info.apkUrl);
+    }
+
+    @Test
+    public void hisenseFlavorWithoutAssetIsNotValid() {
+        // hisense applicationId 不同：没有对应资产时不提示更新，避免装成另一个应用
+        String json = "{\"versionCode\":19,"
+                + "\"apkUrl\":\"https://e.com/normal.apk\",\"sha256\":\"" + SHA_A + "\","
+                + "\"apks\":{\"universalGenericNormal\":{\"url\":\"https://e.com/normal.apk\",\"sha256\":\"" + SHA_A + "\"}}}";
+        UpdateInfo info = new Gson().fromJson(json, UpdateInfo.class);
+        info.selectVariant("universalHisenseNormal");
+        assertFalse(info.isValid());
+    }
+
+    @Test
     public void legacyFlatFormatStillWorks() {
         String legacy = "{\"versionCode\":19,\"apkUrl\":\"https://e.com/a.apk\",\"sha256\":\"" + SHA_A + "\"}";
         UpdateInfo info = new Gson().fromJson(legacy, UpdateInfo.class);
@@ -68,11 +93,22 @@ public class UpdateInfoTest {
     }
 
     @Test
+    public void topLevelFieldsAreTrimmed() {
+        // 顶层兜底字段带空白时不该被 isValid 误判无效
+        String legacy = "{\"versionCode\":19,\"apkUrl\":\" https://e.com/a.apk \",\"sha256\":\" " + SHA_A + " \"}";
+        UpdateInfo info = new Gson().fromJson(legacy, UpdateInfo.class);
+        info.selectVariant("arm64GenericNormal");
+        assertTrue(info.isValid());
+        assertEquals("https://e.com/a.apk", info.apkUrl);
+        assertEquals(SHA_A, info.sha256);
+    }
+
+    @Test
     public void selectedVariantUsesOnlyItsOwnMirrors() {
         String json = "{"
                 + "\"versionCode\":20,"
                 + "\"mirrors\":[\"https://cdn.example.com/normal.apk\"],"
-                + "\"apks\":{\"arm64GenericNormal\":{" 
+                + "\"apks\":{\"arm64GenericNormal\":{"
                 + "\"url\":\"https://gitee.com/x/y/releases/download/v20/app.apk\","
                 + "\"sha256\":\"" + SHA_A + "\","
                 + "\"mirrors\":[\"https://cdn.example.com/arm64.apk\"]"
@@ -90,7 +126,7 @@ public class UpdateInfoTest {
         String json = "{"
                 + "\"versionCode\":20,"
                 + "\"mirrors\":[\"https://cdn.example.com/normal-only.apk\"],"
-                + "\"apks\":{\"universalGenericPython\":{" 
+                + "\"apks\":{\"universalGenericPython\":{"
                 + "\"url\":\"https://gitee.com/x/y/releases/download/v20/python.apk\","
                 + "\"sha256\":\"" + SHA_B + "\""
                 + "}}}";
@@ -106,7 +142,7 @@ public class UpdateInfoTest {
                 + "\"versionCode\":20,"
                 + "\"apkUrl\":\"https://gitee.com/x/y/normal.apk\","
                 + "\"sha256\":\"" + SHA_A + "\","
-                + "\"apks\":{\"universalGenericPython\":{" 
+                + "\"apks\":{\"universalGenericPython\":{"
                 + "\"url\":\"https://gitee.com/x/y/python.apk\","
                 + "\"sha256\":\"" + SHA_B + "\""
                 + "}}}";

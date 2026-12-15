@@ -39,6 +39,9 @@ public final class UpdateChecker {
 
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final Gson GSON = new Gson();
+    /** 清单只有几百字节；超过此大小必是异常源，截断放弃，不往内存里灌 */
+    private static final int MAX_MANIFEST_BYTES = 1024 * 1024;
     private static volatile OkHttpClient client;
 
     private UpdateChecker() {
@@ -53,7 +56,8 @@ public final class UpdateChecker {
                 if (client == null) {
                     client = new OkHttpClient.Builder()
                             .connectTimeout(6, TimeUnit.SECONDS)
-                            .readTimeout(60, TimeUnit.SECONDS)
+                            // 清单几百字节：读超时不用给 60 秒，爬行源早点失败切下一个渠道
+                            .readTimeout(20, TimeUnit.SECONDS)
                             .followSslRedirects(false)
                             .build();
                 }
@@ -72,12 +76,27 @@ public final class UpdateChecker {
      * 由 {@link UpdateMirrors} 自动套加速镜像）。两者都是 HTTPS，避免清单被明文劫持后伪造 sha256。
      */
     public static void check(final String primary, final String fallback, final Callback callback) {
-        final java.util.List<String> endpoints = new java.util.ArrayList<>(2);
-        if (UpdateInfo.isHttpsUrl(primary)) {
-            endpoints.add(primary);
-        }
-        if (UpdateInfo.isHttpsUrl(fallback) && !fallback.equals(primary)) {
-            endpoints.add(fallback);
+        java.util.List<String> list = new java.util.ArrayList<>(2);
+        list.add(primary);
+        list.add(fallback);
+        check(list, callback);
+    }
+
+    /**
+     * 多渠道检查：按顺序试每个清单地址，拿到合法清单就停。
+     * 渠道顺序由调用方决定（当前 jsDelivr → GitHub Release → Gitee raw）：
+     * Gitee 清单靠发版脚本同步、可能滞后，放最后只作 GitHub 两路全挂时的兜底，
+     * 避免滞后清单先答"无新版本"把新版挡住。全部 HTTPS，避免清单被明文劫持后伪造 sha256。
+     */
+    public static void check(final java.util.List<String> channelUrls, final Callback callback) {
+        final java.util.List<String> endpoints = new java.util.ArrayList<>();
+        if (channelUrls != null) {
+            for (String url : channelUrls) {
+                String trimmed = url == null ? null : url.trim();
+                if (UpdateInfo.isHttpsUrl(trimmed) && !endpoints.contains(trimmed)) {
+                    endpoints.add(trimmed);
+                }
+            }
         }
         if (endpoints.isEmpty()) {
             MAIN.post(callback::onNoUpdate);
@@ -91,32 +110,37 @@ public final class UpdateChecker {
             // 否则兜底渠道永远没机会生效。
             boolean anyDefinitive = false;
             for (String endpoint : endpoints) {
-                for (String prefix : UpdateMirrors.candidates(endpoint)) {
+                for (String source : UpdateMirrors.candidates(endpoint)) {
+                    String url = UpdateMirrors.resolve(source, endpoint);
+                    if (url == null) continue;
                     try {
-                        Request request = new Request.Builder().url(prefix + endpoint).get().build();
+                        Request request = new Request.Builder().url(url).get().build();
                         try (Response response = client().newCall(request).execute()) {
                             ResponseBody body = response.body();
                             if (response.isSuccessful() && body != null) {
-                                UpdateInfo parsed = new Gson().fromJson(body.string(), UpdateInfo.class);
+                                String manifest = readManifest(body);
+                                UpdateInfo parsed = manifest == null ? null
+                                        : GSON.fromJson(manifest, UpdateInfo.class);
                                 if (parsed != null && parsed.versionCode > 0) {
                                     parsed.selectVariant(BuildConfig.FLAVOR);
                                     if (parsed.isValid()) {
                                         info = parsed;
                                         anyDefinitive = true;
-                                        UpdateMirrors.remember(prefix);
+                                        // 不在这里记 preferred：清单小文件连通不代表 APK 大文件下载快，
+                                        // 首选源只由 UpdateDownloader 按实测下载速度决定。
                                         break;
                                     }
                                     // 不合法的 update.json：记一笔，继续试下一个源
-                                    LOG.e("Update check: invalid update.json via " + (prefix.isEmpty() ? "direct" : prefix));
+                                    LOG.e("Update check: invalid update.json via " + UpdateMirrors.label(source));
                                 }
-                            } else if (response.code() == 404 && prefix.isEmpty()) {
+                            } else if (response.code() == 404 && source.isEmpty()) {
                                 // 该渠道明确 404：本渠道没有清单，记一笔后换下一个渠道继续试
                                 anyDefinitive = true;
                                 break;
                             }
                         }
                     } catch (Throwable th) {
-                        LOG.e("Update check failed via " + (prefix.isEmpty() ? "direct" : prefix) + ": " + th.getMessage());
+                        LOG.e("Update check failed via " + UpdateMirrors.label(source) + ": " + th.getMessage());
                     }
                 }
                 // 拿到合法清单就停；只 404 不停，继续试下一个渠道
@@ -134,5 +158,21 @@ public final class UpdateChecker {
                 }
             });
         });
+    }
+
+    /** 限量读清单正文：超过上限返回 null（异常源），不把无界响应读进内存 */
+    private static String readManifest(ResponseBody body) throws java.io.IOException {
+        try (java.io.InputStream in = body.byteStream()) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(1024);
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                total += n;
+                if (total > MAX_MANIFEST_BYTES) return null;
+                out.write(buf, 0, n);
+            }
+            return out.toString("UTF-8");
+        }
     }
 }
