@@ -534,7 +534,9 @@ else:
 # 2. 同 tag Release（已存在则复用，只补缺失附件）
 tag = "v" + version
 status, rel = call("GET", "/releases/tags/" + tag)
-if status != 200:
+# Gitee 在 tag 不存在时可能返回 200 + 响应体 null（不是 404），必须判类型，
+# 否则会把 None 当「Release 已存在」继续往下走，在 rel.get 处抛 AttributeError。
+if status != 200 or not isinstance(rel, dict):
     status, rel = call("POST", "/releases", {
         "tag_name": tag, "name": "StarRiverTV " + tag, "body": note,
         "target_commitish": "main", "prerelease": "false"})
@@ -545,7 +547,8 @@ if status != 200:
 else:
     print("    Gitee Release 已存在，补传缺失的附件")
 
-have = {a.get("name") for a in rel.get("assets", [])}
+rel = rel if isinstance(rel, dict) else {}
+have = {a.get("name") for a in (rel.get("assets") or [])}
 for path in (normal, python_apk):
     name = os.path.basename(path)
     if name in have:
