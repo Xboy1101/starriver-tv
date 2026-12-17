@@ -24,7 +24,13 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
         MediaPlayer.OnVideoSizeChangedListener {
 
     protected MediaPlayer mMediaPlayer;
+    private MediaPlayer.OnTimedTextListener mTimedTextListener;
     private int mBufferedPercent;
+
+    public void setOnTimedTextListener(MediaPlayer.OnTimedTextListener listener) {
+        mTimedTextListener = listener;
+        if (mMediaPlayer != null) mMediaPlayer.setOnTimedTextListener(listener);
+    }
     protected Context mAppContext;
     private boolean mIsPreparing;
     private volatile int lastErrorCode = 0;
@@ -67,6 +73,7 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
         mMediaPlayer.setOnBufferingUpdateListener(this);
         mMediaPlayer.setOnPreparedListener(this);
         mMediaPlayer.setOnVideoSizeChangedListener(this);
+        mMediaPlayer.setOnTimedTextListener(mTimedTextListener);
     }
 
     @Override
@@ -75,7 +82,7 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
         try {
             mMediaPlayer.setDataSource(mAppContext, Uri.parse(path), headers);
         } catch (Exception e) {
-            mPlayerEventListener.onError(-1, PlayerHelper.getRootCauseMessage(e));
+            notifyError(-1, PlayerHelper.getRootCauseMessage(e));
         }
     }
 
@@ -85,7 +92,7 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
         try {
             mMediaPlayer.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
         } catch (Exception e) {
-            mPlayerEventListener.onError(-1, PlayerHelper.getRootCauseMessage(e));
+            notifyError(-1, PlayerHelper.getRootCauseMessage(e));
         }
     }
 
@@ -123,7 +130,7 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
             mIsPreparing = true;
             mMediaPlayer.prepareAsync();
         } catch (IllegalStateException e) {
-            mPlayerEventListener.onError(-1, PlayerHelper.getRootCauseMessage(e));
+            notifyError(-1, PlayerHelper.getRootCauseMessage(e));
         }
     }
 
@@ -141,6 +148,8 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
         if (mMediaPlayer == null) return;
         stopQuietly();
         mMediaPlayer.reset();
+        // reset 后重挂字幕监听，避免重播丢内置字幕回调
+        mMediaPlayer.setOnTimedTextListener(mTimedTextListener);
         mMediaPlayer.setSurface(null);
         mMediaPlayer.setDisplay(null);
         mMediaPlayer.setVolume(1, 1);
@@ -162,7 +171,7 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
                 mMediaPlayer.seekTo((int) time);
             }
         } catch (IllegalStateException e) {
-            mPlayerEventListener.onError(-1, PlayerHelper.getRootCauseMessage(e));
+            notifyError(-1, PlayerHelper.getRootCauseMessage(e));
         }
     }
 
@@ -175,6 +184,8 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
         mMediaPlayer.setOnBufferingUpdateListener(null);
         mMediaPlayer.setOnPreparedListener(null);
         mMediaPlayer.setOnVideoSizeChangedListener(null);
+        mMediaPlayer.setOnTimedTextListener(null);
+        mTimedTextListener = null;
         stopQuietly();
         final MediaPlayer mediaPlayer = mMediaPlayer;
         mMediaPlayer = null;
@@ -207,19 +218,23 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
 
     @Override
     public void setSurface(Surface surface) {
+        // release 后渲染层解绑会回调到这里, 内层已释放时静默忽略,
+        // 不能伪造 onError 触发上层 autoRetry 复活旧播放
+        if (mMediaPlayer == null) return;
         try {
             mMediaPlayer.setSurface(surface);
         } catch (Exception e) {
-            mPlayerEventListener.onError(-1, PlayerHelper.getRootCauseMessage(e));
+            if (surface != null) notifyError(-1, PlayerHelper.getRootCauseMessage(e));
         }
     }
 
     @Override
     public void setDisplay(SurfaceHolder holder) {
+        if (mMediaPlayer == null) return;
         try {
             mMediaPlayer.setDisplay(holder);
         } catch (Exception e) {
-            mPlayerEventListener.onError(-1, PlayerHelper.getRootCauseMessage(e));
+            if (holder != null) notifyError(-1, PlayerHelper.getRootCauseMessage(e));
         }
     }
 
@@ -245,7 +260,7 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
             try {
                 mMediaPlayer.setPlaybackParams(mMediaPlayer.getPlaybackParams().setSpeed(speed));
             } catch (Exception e) {
-                mPlayerEventListener.onError(-1, PlayerHelper.getRootCauseMessage(e));
+                // 倍速设置失败只降级为原速, 不上报致命错误触发降级链
             }
         }
     }
@@ -348,9 +363,13 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
             if (trackInfoArray == null || trackInfoArray.length == 0) return null;
             TrackInfo data = new TrackInfo();
             int audioSelected = -1;
+            int subtitleSelected = -1;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 try {
                     audioSelected = mMediaPlayer.getSelectedTrack(MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO);
+                } catch (Exception ignored) {}
+                try {
+                    subtitleSelected = mMediaPlayer.getSelectedTrack(MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_SUBTITLE);
                 } catch (Exception ignored) {}
             }
             int index = 0;
@@ -365,6 +384,17 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
                     t.trackId = index;
                     t.selected = index == audioSelected;
                     data.addAudio(t);
+                } else if (trackType == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_SUBTITLE
+                        || trackType == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT) {
+                    String language = info.getLanguage();
+                    TrackInfoBean t = new TrackInfoBean();
+                    t.name = (data.getSubtitle().size() + 1) + "："
+                            + (language != null && !language.isEmpty() && !language.equals("und")
+                            ? language : "字幕" + (data.getSubtitle().size() + 1));
+                    t.language = language != null ? language : "";
+                    t.trackId = index;
+                    t.selected = index == subtitleSelected;
+                    data.addSubtitle(t);
                 }
                 index++;
             }
@@ -376,11 +406,13 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
     }
 
     public void setTrack(int trackIndex) {
-        if (mMediaPlayer == null) return;
+        if (mMediaPlayer == null || trackIndex < 0) return;
         try {
+            MediaPlayer.TrackInfo[] info = mMediaPlayer.getTrackInfo();
+            if (info != null && trackIndex >= info.length) return;
             mMediaPlayer.selectTrack(trackIndex);
         } catch (Exception e) {
             e.printStackTrace();
         }
     }
-}
+}
