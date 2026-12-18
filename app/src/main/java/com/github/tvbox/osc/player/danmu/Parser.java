@@ -52,8 +52,15 @@ public class Parser extends BaseDanmakuParser {
         for (Danmu.Data data : danmu.getData()) {
             String[] values = data.getParam().split(",");
             if (values.length < 4) continue;
-            setParam(values);
-            setText(data.getText());
+            // 弹幕接口的内容来自网络，参数里有脏数字时 parseInt/parseFloat 会抛异常；
+            // 这里跑在弹幕库的工作线程上，异常无人捕获会直接让进程退出，所以只跳过这一条
+            try {
+                setParam(values);
+                setText(data.getText());
+            } catch (RuntimeException e) {
+                continue;
+            }
+            if (item == null) continue;
             synchronized (result.obtainSynchronizer()) {
                 result.addItem(item);
             }

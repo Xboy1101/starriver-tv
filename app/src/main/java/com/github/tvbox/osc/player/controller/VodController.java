@@ -503,12 +503,9 @@ public class VodController extends BaseController {
             }
         });
 
-        mPlayPauseTime.post(new Runnable() {
-            @Override
-            public void run() {
-                mHandler.post(mTimeRunnable);
-            }
-        });
+        // 时间刷新的 1 秒自循环定时器只由 onAttachedToWindow 启动一份；这里不再重复 post，
+        // 否则每进一次播放页就多一条并行循环
+
 
         mGridView.setLayoutManager(new V7LinearLayoutManager(getContext(), 0, false));
         ParseAdapter parseAdapter = new ParseAdapter();
@@ -1358,6 +1355,8 @@ public class VodController extends BaseController {
     void showBottom() {
         mHandler.removeMessages(1003);
         mHandler.sendEmptyMessage(1002);
+        // mTimeRunnable 自带每秒续期，重复 post 会让循环越叠越多；先移除再投递
+        mHandler.removeCallbacks(mTimeRunnable);
         mHandler.post(mTimeRunnable);
         mHandler.postDelayed(mHideBottomRunnable, 8000);
     }

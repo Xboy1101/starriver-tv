@@ -218,7 +218,14 @@ public class Thunder {
 
     public static boolean play(String url, ThunderCallback callback) {
         if (url.startsWith("tvbox-torrent:")) {
+            // 详情页销毁时 stop(true) 会清空任务列表和线程池；之后仍切到磁力剧集就直接走普通播放
+            if (torrentFileInfoArrayList == null || threadPool == null || threadPool.isShutdown()) {
+                return false;
+            }
             int idx = Integer.parseInt(url.substring(14));
+            if (idx < 0 || idx >= torrentFileInfoArrayList.size()) {
+                return false;
+            }
             TorrentFileInfo info = torrentFileInfoArrayList.get(idx);
             if (currentTask > 0) {
                 XLTaskHelper.instance().stopTask(currentTask);
@@ -228,7 +235,10 @@ public class Thunder {
                 @Override
                 public void run() {
                     String torrentName = new File(info.torrentPath).getName();
-                    String cache = cacheRoot + File.separator + torrentName.substring(0, torrentName.lastIndexOf("."));
+                    // 文件名可能没有扩展名，lastIndexOf 返回 -1 时 substring 会越界，而后台线程的异常无人捕获
+                    int dot = torrentName.lastIndexOf('.');
+                    String cacheName = dot > 0 ? torrentName.substring(0, dot) : torrentName;
+                    String cache = cacheRoot + File.separator + cacheName;
                     currentTask = XLTaskHelper.instance().addTorrentTask(info.torrentPath, cache, info.mFileIndex);
                     if (currentTask < 0)
                         callback.status(-1, "下载出错");

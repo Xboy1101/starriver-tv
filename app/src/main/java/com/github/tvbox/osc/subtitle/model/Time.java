@@ -48,10 +48,14 @@ public class Time {
         } else if (format.equalsIgnoreCase("h:mm:ss.cs")) {
             // this type of format:  1:02:22.51 (used in .ASS/.SSA)
             int h, m, s, cs;
-            h = Integer.parseInt(value.substring(0, 1));
-            m = Integer.parseInt(value.substring(2, 4));
-            s = Integer.parseInt(value.substring(5, 7));
-            cs = Integer.parseInt(value.substring(8, 10));
+            // 小时可能不止一位（10 小时以上的节目），按第一个冒号切分，不能固定只取 1 个字符
+            int firstColon = value.indexOf(':');
+            if (firstColon <= 0) throw new NumberFormatException("invalid time: " + value);
+            h = Integer.parseInt(value.substring(0, firstColon));
+            value = value.substring(firstColon + 1);
+            m = Integer.parseInt(value.substring(0, 2));
+            s = Integer.parseInt(value.substring(3, 5));
+            cs = Integer.parseInt(value.substring(6, 8));
 
             mseconds = cs * 10 + s * 1000 + m * 60000 + h * 3600000;
         } else if (format.equalsIgnoreCase("h:m:s:f/fps")) {

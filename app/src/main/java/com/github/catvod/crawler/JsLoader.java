@@ -135,6 +135,11 @@ public class JsLoader {
                     e.printStackTrace();
                 }
             }
+            // 下载后同样要校验配置里声明的 md5（与 JarLoader 一致），不匹配就删掉并拒绝加载
+            if (!md5.isEmpty() && !md5.equalsIgnoreCase(MD5.getFileMd5(cache))) {
+                cache.delete();
+                return null;
+            }
             ensureReadOnly(cache);
             loadClassLoader(cache.getAbsolutePath(), key);
             return classes.get(key);
@@ -160,7 +165,7 @@ public class JsLoader {
             }
         }
         Class<?> classLoader = null;
-        if (!jar.isEmpty()) {
+        if (jar != null && !jar.isEmpty()) {
             String[] urls = jar.split(";md5;");
             String jarUrl = urls[0];
             String jarKey = MD5.string2MD5(jarUrl);

@@ -34,6 +34,10 @@ public class FastListAdapter extends BaseQuickAdapter<String, BaseViewHolder> {
             setp = 0;
         }
         int index=((ViewGroup)child.getParent()).indexOfChild(child);
+        // 上次聚焦的条目可能已被 RecyclerView 回收（没有父布局），此时不要再拿它算下标
+        if(focusView != null && focusView.getParent() == null){
+            focusView = null;
+        }
         if(focusView != null){
             int index2=((ViewGroup)focusView.getParent()).indexOfChild(focusView);
             if(Math.abs(index-index2) > setp) { // 跳了控件，将焦点恢复到之前的控件上去

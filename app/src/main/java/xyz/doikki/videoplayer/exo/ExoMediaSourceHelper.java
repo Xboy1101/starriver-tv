@@ -221,6 +221,18 @@ public final class ExoMediaSourceHelper {
         return new DefaultDataSource.Factory(mAppContext, httpFactory);
     }
 
+    /** 去掉首尾空白与换行；含其它控制字符或非 ASCII 字符时返回 null（表示丢弃该请求头）。 */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) return null;
+        String v = value.replace("\r", "").replace("\n", "").trim();
+        if (v.isEmpty()) return null;
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i);
+            if (c < 0x20 || c >= 0x7F) return null;
+        }
+        return v;
+    }
+
     /** 按本次播放请求独立构造 WarmMediaDataSource.Factory，消除跨视频 User-Agent / Header 污染。 */
     @SuppressLint("UnsafeOptInUsageError")
     private HttpDataSource.Factory createHttpDataSourceFactory(Map<String, String> headers,
@@ -242,7 +254,10 @@ public final class ExoMediaSourceHelper {
                 String k = entry.getKey();
                 String v = entry.getValue();
                 if (k == null || v == null) continue;
-                String trimmed = v.trim();
+                String trimmed = sanitizeHeaderValue(v);
+                // OkHttp 对含控制字符或非 ASCII 的头值直接抛 IllegalArgumentException，而这里跑在加载线程上；
+                // 站点给出的 Referer/Cookie 不受应用控制，不合法的头直接丢弃
+                if (trimmed == null) continue;
                 if ("User-Agent".equalsIgnoreCase(k)) {
                     if (!TextUtils.isEmpty(trimmed)) {
                         ua = trimmed;

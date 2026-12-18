@@ -5,6 +5,7 @@ import android.text.TextUtils;
 import android.util.Log;
 
 import com.github.tvbox.osc.subtitle.exception.FatalParsingException;
+import com.github.tvbox.osc.subtitle.format.FormatTTML;
 import com.github.tvbox.osc.subtitle.format.FormatASS;
 import com.github.tvbox.osc.subtitle.format.FormatSRT;
 import com.github.tvbox.osc.subtitle.format.FormatSTL;
@@ -146,7 +147,8 @@ public class SubtitleLoader {
                 .headers("Referer", referer)
                 .headers("User-Agent", ua)
                 .execute();
-        byte[] bytes = response.body().bytes();
+        // 字幕地址来自站点接口，可能指向大文件；不设上限时整个响应读进内存会 OOM（Error 不会被调用方的 catch 捕获）
+        byte[] bytes = readBounded(response.body().byteStream(), MAX_SUBTITLE_BYTES);
         UniversalDetector detector = new UniversalDetector(null);
         detector.handleData(bytes, 0, bytes.length);
         detector.dataEnd();
@@ -169,15 +171,21 @@ public class SubtitleLoader {
             filename = filename.trim();
             filename = URLDecoder.decode(filename);
         }
+        // 文件名来自响应头，可能含 / 或 ../；只保留最后一段，并排除 . 和 ..，否则缓存时能写到 zimu 目录之外
+        filename = safeCacheName(filename);
         String filePath = filename;
         if (filename == null || filename.length() < 1) {
             Uri uri = Uri.parse(remoteSubtitlePath);
             filePath = uri.getPath();
         }
         if (!filePath.contains(".") && remoteSubtitlePath.contains("#")) {
-            filePath = remoteSubtitlePath.split("#")[1];
-            filePath = URLDecoder.decode(filePath);
+            filePath = URLDecoder.decode(remoteSubtitlePath.split("#")[1]);
+            // # 后面给的也只是扩展名，不要把其中的路径部分带进缓存路径
+            filePath = safeCacheName(filePath);
+            if (filePath == null || !filePath.contains(".")) filePath = "subtitle";
         }
+        filePath = safeCacheName(filePath);
+        if (filePath == null || filePath.isEmpty()) filePath = "subtitle";
         SubtitleLoadSuccessResult subtitleLoadSuccessResult = new SubtitleLoadSuccessResult();
         subtitleLoadSuccessResult.timedTextObject = loadAndParse(is, filePath);
         subtitleLoadSuccessResult.fileName = filePath;
@@ -199,6 +207,8 @@ public class SubtitleLoader {
         detector.handleData(bytes, 0, bytes.length);
         detector.dataEnd();
         String encoding = detector.getDetectedCharset();
+        // 纯 ASCII/英文字幕检测不出编码时返回 null，new String(bytes, null) 会抛异常，字幕静默加载失败
+        if (TextUtils.isEmpty(encoding)) encoding = "UTF-8";
         String content = new String(bytes, encoding);
         InputStream is = new ByteArrayInputStream(content.getBytes());
         String filePath = file.getPath();
@@ -226,19 +236,67 @@ public class SubtitleLoader {
             return new FormatASS().parseFile(fileName, newInputStream);
         } else if (".stl".equalsIgnoreCase(ext)) {
             return new FormatSTL().parseFile(fileName, newInputStream);
-        } else if (".ttml".equalsIgnoreCase(ext)) {
-            return new FormatSTL().parseFile(fileName, newInputStream);
+        } else if (".ssa".equalsIgnoreCase(ext)) {
+            return new FormatASS().parseFile(fileName, newInputStream);
+        } else if (".ttml".equalsIgnoreCase(ext) || ".dfxp".equalsIgnoreCase(ext)) {
+            return new FormatTTML().parseFile(fileName, newInputStream);
         }
-        TimedTextFileFormat[] arr = {new FormatSRT(), new FormatASS(), new FormatSTL(), new FormatSTL()};
-        for(TimedTextFileFormat oneFormat : arr) {
+        // 扩展名不认识时逐个试：每个解析器都要拿到完整的输入（旧写法所有解析器共用一个已被读过的流），
+        // 并且只有解析出字幕内容才算成功（SRT 解析器对任何文本都不抛异常，只会得到 0 条）
+        byte[] data;
+        try {
+            data = readBounded(newInputStream, MAX_SUBTITLE_BYTES);
+        } catch (IOException e) {
+            throw e;
+        }
+        TimedTextFileFormat[] arr = {new FormatSRT(), new FormatASS(), new FormatTTML()};
+        for (TimedTextFileFormat oneFormat : arr) {
             try {
-                TimedTextObject obj = oneFormat.parseFile(fileName, newInputStream);
-                return obj;
+                TimedTextObject obj = oneFormat.parseFile(fileName, toDecodedStream(data));
+                if (obj != null && obj.captions != null && !obj.captions.isEmpty()) {
+                    return obj;
+                }
             } catch (Exception e) {
                 continue;
             }
         }
         return null;
+    }
+
+    private static final int MAX_SUBTITLE_BYTES = 16 * 1024 * 1024;
+
+    /** 最多读取 {@code max} 字节，超出即视为异常响应（多半不是字幕文件）。 */
+    static byte[] readBounded(InputStream in, int max) throws IOException {
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int len;
+        try {
+            while ((len = in.read(buf)) > 0) {
+                if (bos.size() + len > max) {
+                    throw new IOException("subtitle response too large (over " + max + " bytes)");
+                }
+                bos.write(buf, 0, len);
+            }
+        } finally {
+            in.close();
+        }
+        return bos.toByteArray();
+    }
+
+    private static InputStream toDecodedStream(byte[] data) throws IOException {
+        Reader reader = new UnicodeReader(new ByteArrayInputStream(data));
+        return new ReaderInputStream(reader, Charset.defaultCharset());
+    }
+
+    /** 只保留文件名本身（去掉任何目录部分），{@code .}、{@code ..} 或空值返回 null。 */
+    static String safeCacheName(String name) {
+        if (name == null) return null;
+        String n = name.trim();
+        int slash = Math.max(n.lastIndexOf('/'), n.lastIndexOf('\\'));
+        if (slash >= 0) n = n.substring(slash + 1);
+        n = n.trim();
+        if (n.isEmpty() || ".".equals(n) || "..".equals(n)) return null;
+        return n;
     }
 
     public interface Callback {

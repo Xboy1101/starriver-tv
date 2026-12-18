@@ -61,6 +61,7 @@ import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.PlayableStreamFilter;
 import com.github.tvbox.osc.util.SearchHelper;
+import com.github.tvbox.osc.util.SearchKeywords;
 import com.github.tvbox.osc.util.SearchResultMerger;
 import com.github.tvbox.osc.util.SettingsUtil;
 import com.github.tvbox.osc.util.SiteQualityStore;
@@ -643,45 +644,13 @@ public class SearchActivity extends BaseActivity {
      * 拼音联想
      */
     private void loadRec(String key) {
-        OkGo.get("https://tv.aiseet.atianqi.com/i-tvbin/qtv_video/search/get_search_smart_box")
-                .params("format", "json")
-                .params("page_num", 0)
-                .params("page_size", 50) //随便改
-                .params("key", key)
-                .execute(new AbsCallback() {
-                    @Override
-                    public void onSuccess(Response response) {
-                        try {
-                            ArrayList hots = new ArrayList<>();
-                            String result = (String) response.body();
-                            Gson gson = new Gson();
-                            JsonElement json = gson.fromJson(result, JsonElement.class);
-                            JsonArray groupDataArr = json.getAsJsonObject()
-                                    .get("data").getAsJsonObject()
-                                    .get("search_data").getAsJsonObject()
-                                    .get("vecGroupData").getAsJsonArray()
-                                    .get(0).getAsJsonObject()
-                                    .get("group_data").getAsJsonArray();
-                            for (JsonElement groupDataElement : groupDataArr) {
-                                JsonObject groupData = groupDataElement.getAsJsonObject();
-                                String keywordTxt = groupData.getAsJsonObject("dtReportInfo")
-                                        .getAsJsonObject("reportData")
-                                        .get("keyword_txt").getAsString();
-                                hots.add(keywordTxt.trim());
-                            }
-                            tHotSearchText.setText("猜你想搜");
-                            wordAdapter.setNewData(hots);
-                            mGridViewWord.smoothScrollToPosition(0);
-                        } catch (Throwable th) {
-                            th.printStackTrace();
-                        }
-                    }
-
-                    @Override
-                    public String convertResponse(okhttp3.Response response) throws Throwable {
-                        return response.body().string();
-                    }
-                });
+        // 改为本地生成联想词（与快搜页的做法一致）。原实现每输入一个字符就把输入内容
+        // 明文发给第三方联想接口，与「不上传使用数据」的隐私声明冲突。
+        try {
+            wordAdapter.setNewData(new ArrayList<>(SearchKeywords.from(key)));
+        } catch (Throwable th) {
+            th.printStackTrace();
+        }
     }
 
     private void initData() {

@@ -417,51 +417,12 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
      * current working directory), and that the pathname should
      * reference a world-readable file.
      */
-    private boolean over = false;
-
     @Override
     public void setDataSource(String path)
             throws IOException, IllegalArgumentException, SecurityException, IllegalStateException {
-        if (path.contains(".xml")) {
-            this.over = false;
-            new Thread() {
-                public void run() {
-                    try {
-                        HttpURLConnection httpURLConnection = (HttpURLConnection) new URL(path).openConnection();
-                        httpURLConnection.setRequestMethod("GET");
-                        httpURLConnection.setDoInput(true);
-                        httpURLConnection.setUseCaches(false);
-                        httpURLConnection.setConnectTimeout(10000);
-                        httpURLConnection.setReadTimeout(10000);
-                        httpURLConnection.connect();
-                        if (httpURLConnection.getResponseCode() == 200) {
-                            BufferedReader bufferedReader = new BufferedReader(new InputStreamReader(httpURLConnection.getInputStream()));
-                            String str = "";
-                            while (true) {
-                                String readLine = bufferedReader.readLine();
-                                if (readLine == null) {
-                                    break;
-                                }
-                                str = str + readLine + "\n";
-                            }
-                            if (str.length() >= 20) {
-                                mDataSource = xml2ffconcat(str);
-                            }
-                        }
-                    } catch (IOException e) {
-                        e.printStackTrace();
-                    }
-                    over = true;
-                }
-            }.start();
-
-            while (!this.over) {
-                try {
-                    Thread.sleep(100);
-                } catch (InterruptedException e) {
-                }
-            }
-        }
+        // 旧实现在这里对含 .xml 的地址另起线程抓取并转换成 ffconcat，然后让调用线程（主线程）
+        // 自旋等待最多 20 秒以上，但等待结束后算出的结果并没有被使用，仍按原地址播放。
+        // 这段等待只会造成卡死（地址含 .xml 时必现），所以直接去掉。
         mDataSource = path;
         _setDataSource(path, null, null);
     }

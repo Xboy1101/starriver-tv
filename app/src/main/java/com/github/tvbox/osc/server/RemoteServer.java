@@ -17,6 +17,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.github.tvbox.osc.util.Proxy;
+import com.orhanobut.hawk.Hawk;
 import org.greenrobot.eventbus.EventBus;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -34,6 +35,9 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -166,6 +170,70 @@ public class RemoteServer extends NanoHTTPD {
         return target;
     }
 
+    /** 上传/新建目录的落点：目录本身可以是根目录，但文件名不能为空，也不能把落点带出根目录。 */
+    static File resolveStorageChild(File root, String dir, String name) throws IOException {
+        if (name == null || name.trim().isEmpty()) {
+            throw new IOException("empty name");
+        }
+        String dirPart = dir == null ? "" : dir.trim();
+        return resolveWithin(root, dirPart + "/" + name.trim());
+    }
+
+    /** 删除/写入类操作的目标：必须落在根目录之内，并且不能就是根目录本身。 */
+    static File resolveStorageTarget(File root, String relative) throws IOException {
+        if (relative == null || relative.trim().isEmpty()) {
+            throw new IOException("empty path");
+        }
+        File target = resolveWithin(root, relative.trim());
+        if (target.getCanonicalPath().equals(root.getCanonicalPath())) {
+            throw new IOException("path is root");
+        }
+        return target;
+    }
+
+    /** 推送令牌：本服务监听全部网卡，局域网内任何设备都能连上来；POST 请求必须带上它。 */
+    private static final String PUSH_TOKEN_KEY = "push_token";
+    private static final String TOKEN_HEADER = "x-push-token";
+
+    static String generateToken() {
+        byte[] raw = new byte[16];
+        new SecureRandom().nextBytes(raw);
+        StringBuilder sb = new StringBuilder(raw.length * 2);
+        for (byte b : raw) {
+            sb.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
+    }
+
+    /** 常量时间比较，避免按字符逐位比较泄露令牌。 */
+    static boolean isTokenValid(String expected, String provided) {
+        if (expected == null || expected.isEmpty() || provided == null || provided.isEmpty()) {
+            return false;
+        }
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), provided.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private String getPushToken() {
+        try {
+            String token = Hawk.get(PUSH_TOKEN_KEY);
+            if (token == null || token.isEmpty()) {
+                token = generateToken();
+                Hawk.put(PUSH_TOKEN_KEY, token);
+            }
+            return token == null ? "" : token;
+        } catch (Throwable th) {
+            return "";
+        }
+    }
+
+    /** 请求头或查询串里带对了令牌才放行。 */
+    private boolean isAuthorized(IHTTPSession session) {
+        String expected = getPushToken();
+        String header = session.getHeaders().get(TOKEN_HEADER);
+        if (isTokenValid(expected, header)) return true;
+        return isTokenValid(expected, session.getParms().get("token"));
+    }
+
     private Response getProxy(Object[] rs){
         try {
             if (rs[0] instanceof NanoHTTPD.Response) return (NanoHTTPD.Response) rs[0];
@@ -200,6 +268,12 @@ public class RemoteServer extends NanoHTTPD {
         if (!isPrivateClient(session)) {
             return NanoHTTPD.newFixedLengthResponse(Response.Status.FORBIDDEN,
                     NanoHTTPD.MIME_PLAINTEXT, "forbidden");
+        }
+        // 同一局域网里的任意设备都能访问本服务；写文件、删文件、替换接口配置这些
+        // 有破坏力的请求必须带上电视上显示的地址里的令牌，否则一律拒绝。
+        if (session.getMethod() == Method.POST && !isAuthorized(session)) {
+            return NanoHTTPD.newFixedLengthResponse(Response.Status.FORBIDDEN,
+                    NanoHTTPD.MIME_PLAINTEXT, "forbidden: push token required");
         }
         EventBus.getDefault().post(new ServerEvent(ServerEvent.SERVER_CONNECTION));
         if (!session.getUri().isEmpty()) {
@@ -308,6 +382,9 @@ public class RemoteServer extends NanoHTTPD {
                 }
                 try {
                     Map < String, String > params = session.getParms();
+                    // 以下四个接口都会写/删外部存储，落点统一经过 resolveStorage* 校验
+                    String root = Environment.getExternalStorageDirectory().getAbsolutePath();
+                    File rootDir = new File(root);
                     if (fileName.equals("/upload")) {
                         String path = params.get("path");
                         for (String k: files.keySet()) {
@@ -315,12 +392,14 @@ public class RemoteServer extends NanoHTTPD {
                                 String fn = params.get(k);
                                 String tmpFile = files.get(k);
                                 File tmp = new File(tmpFile);
-                                String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                                File file = new File(root + "/" + path + "/" + fn);
+                                // 文件名来自上传表单，可能带 ../；必须确认落点在外部存储之内
+                                File file = resolveStorageChild(rootDir, path, fn);
                                 if (file.exists()) file.delete();
+                                File parent = file.getParentFile();
+                                if (parent != null && !parent.exists()) parent.mkdirs();
                                 if (tmp.exists()) {
                                     if (fn.toLowerCase().endsWith(".zip")) {
-                                        unzip(tmp, root + "/" + path);
+                                        unzip(tmp, parent == null ? root : parent.getAbsolutePath());
                                     } else {
                                         FileUtils.copyFile(tmp, file);
                                     }
@@ -332,33 +411,35 @@ public class RemoteServer extends NanoHTTPD {
                     } else if (fileName.equals("/newFolder")) {
                         String path = params.get("path");
                         String name = params.get("name");
-                        String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                        File file = new File(root + "/" + path + "/" + name);
+                        File file = resolveStorageChild(rootDir, path, name);
                         if (!file.exists()) {
                             file.mkdirs();
-                            File flag = new File(root + "/" + path + "/" + name + "/.tvbox_folder");
+                            File flag = new File(file, ".tvbox_folder");
                             if (!flag.exists()) flag.createNewFile();
                         }
                         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
                     } else if (fileName.equals("/delFolder")) {
                         String path = params.get("path");
-                        String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                        File file = new File(root + "/" + path);
+                        // 传空或 ../ 会指向整块外部存储，resolveStorageTarget 直接拒绝
+                        File file = resolveStorageTarget(rootDir, path);
                         if (file.exists()) {
                             FileUtils.recursiveDelete(file);
                         }
                         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
                     } else if (fileName.equals("/delFile")) {
                         String path = params.get("path");
-                        String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                        File file = new File(root + "/" + path);
+                        File file = resolveStorageTarget(rootDir, path);
                         if (file.exists()) {
                             file.delete();
                         }
                         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
                     }
+                } catch (IOException ioExc) {
+                    return NanoHTTPD.newFixedLengthResponse(Response.Status.BAD_REQUEST,
+                            NanoHTTPD.MIME_PLAINTEXT, "BAD REQUEST: " + ioExc.getMessage());
                 } catch (Throwable th) {
-                    return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
+                    return NanoHTTPD.newFixedLengthResponse(Response.Status.BAD_REQUEST,
+                            NanoHTTPD.MIME_PLAINTEXT, "BAD REQUEST: " + th.getMessage());
                 }
             }
         }
@@ -379,8 +460,16 @@ public class RemoteServer extends NanoHTTPD {
     }
 
     public String getServerAddress() {
+        return getServerAddress(true);
+    }
+
+    /** {@code withToken} 为 true 时带上推送令牌，这个地址就是电视上展示给手机扫描的那个。 */
+    public String getServerAddress(boolean withToken) {
         String ipAddress = getLocalIPAddress(mContext);
-        return "http://" + ipAddress + ":" + RemoteServer.serverPort + "/";
+        String base = "http://" + ipAddress + ":" + RemoteServer.serverPort + "/";
+        if (!withToken) return base;
+        String token = getPushToken();
+        return token.isEmpty() ? base : base + "?token=" + token;
     }
 
     public String getLoadAddress() {
@@ -464,7 +553,8 @@ public class RemoteServer extends NanoHTTPD {
         File file = new File(root + "/" + path);
         File[] list = file.listFiles();
         JsonObject info = new JsonObject();
-        info.addProperty("remote", getServerAddress().replace("http://", "clan://"));
+        // clan:// 地址是播放器自己拼接文件列表用的，不能带令牌
+        info.addProperty("remote", getServerAddress(false).replace("http://", "clan://"));
         info.addProperty("del", 0);
         if (path.isEmpty()) {
             info.addProperty("parent", ".");
@@ -506,42 +596,58 @@ public class RemoteServer extends NanoHTTPD {
         if (!destDir.exists()) {
             destDir.mkdirs();
         }
-        ZipFile zip = new ZipFile(zipFilePath);
-        Enumeration < ZipEntry > iter = (Enumeration < ZipEntry > ) zip.entries();
-        while (iter.hasMoreElements()) {
-            ZipEntry entry = iter.nextElement();
-            InputStream is = zip.getInputStream(entry);
-            // zip 条目名可能含 ../，直接拼接会让上传方写到目标目录之外
-            File target;
-            try {
-                target = resolveWithin(destDir, entry.getName());
-            } catch (IOException e) {
-                LOG.e("Skip zip entry escaping destination: " + entry.getName());
-                continue;
-            }
-            if (!entry.isDirectory()) {
-                File parent = target.getParentFile();
-                if (parent != null && !parent.exists()) parent.mkdirs();
-                extractFile(is, target.getAbsolutePath());
-            } else {
-                if (!target.exists()) target.mkdirs();
-                File flag = new File(target, ".tvbox_folder");
-                if (!flag.exists()) flag.createNewFile();
+        long written = 0;
+        // ZipFile 与每个条目的流用完即关，不再等 GC 回收文件描述符
+        try (ZipFile zip = new ZipFile(zipFilePath)) {
+            Enumeration < ZipEntry > iter = (Enumeration < ZipEntry > ) zip.entries();
+            while (iter.hasMoreElements()) {
+                ZipEntry entry = iter.nextElement();
+                // zip 条目名可能含 ../，直接拼接会让上传方写到目标目录之外
+                File target;
+                try {
+                    target = resolveWithin(destDir, entry.getName());
+                } catch (IOException e) {
+                    LOG.e("Skip zip entry escaping destination: " + entry.getName());
+                    continue;
+                }
+                if (!entry.isDirectory()) {
+                    File parent = target.getParentFile();
+                    if (parent != null && !parent.exists()) parent.mkdirs();
+                    try (InputStream is = zip.getInputStream(entry)) {
+                        written += extractFile(is, target.getAbsolutePath(), MAX_UNZIP_BYTES - written);
+                    }
+                    if (written >= MAX_UNZIP_BYTES) {
+                        throw new IOException("zip too large: over " + MAX_UNZIP_BYTES + " bytes");
+                    }
+                } else {
+                    if (!target.exists()) target.mkdirs();
+                    File flag = new File(target, ".tvbox_folder");
+                    if (!flag.exists()) flag.createNewFile();
+                }
             }
         }
     }
 
-    void extractFile(InputStream inputStream, String destFilePath) throws Throwable {
+    /** 单个上传的压缩包最多解压出这么多字节，防止压缩包把电视存储写满。 */
+    private static final long MAX_UNZIP_BYTES = 512L * 1024 * 1024;
+
+    /** 把一个条目写到磁盘，返回写入字节数；超过 {@code limit} 立即中止。 */
+    long extractFile(InputStream inputStream, String destFilePath, long limit) throws IOException {
         File dst = new File(destFilePath);
         if (dst.exists()) dst.delete();
-        BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(destFilePath));
-        byte[] bytesIn = new byte[2048];
-        int len = inputStream.read(bytesIn);
-        while (len > 0) {
-            bos.write(bytesIn, 0, len);
-            len = inputStream.read(bytesIn);
+        long total = 0;
+        try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(destFilePath))) {
+            byte[] bytesIn = new byte[8192];
+            int len;
+            while ((len = inputStream.read(bytesIn)) > 0) {
+                total += len;
+                if (total > limit) {
+                    throw new IOException("unzip exceeds limit");
+                }
+                bos.write(bytesIn, 0, len);
+            }
         }
-        bos.close();
+        return total;
     }
 
 }

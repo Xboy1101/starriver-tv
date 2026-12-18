@@ -179,6 +179,8 @@ public class CollectActivity extends BaseActivity {
     protected void onDestroy() {
         super.onDestroy();
         EventBus.getDefault().unregister(this);
+        // 静态 adapter 持有本页的空态视图（间接持有 Activity），关闭页面后不要再留着
+        if (collectAdapter != null) collectAdapter = null;
     }
 
     @Override

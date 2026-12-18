@@ -1,3 +1,18 @@
+// 推送令牌：电视端只放行带令牌的 POST 请求，令牌就在本页地址 ?token= 里
+var PUSH_TOKEN = '';
+(function () {
+    var m = /[?&]token=([0-9a-fA-F]+)/.exec(window.location.search || '');
+    if (m) PUSH_TOKEN = m[1];
+})();
+$.ajaxSetup({
+    headers: {'X-Push-Token': PUSH_TOKEN}
+});
+$(document).ajaxError(function (event, xhr) {
+    if (xhr && xhr.status === 403) {
+        alert('推送未授权：请扫描电视上显示的二维码，用带令牌的地址重新打开本页');
+    }
+});
+
 function search() {
     doAction('search', { word: $('#search_key_word').val() });
 }

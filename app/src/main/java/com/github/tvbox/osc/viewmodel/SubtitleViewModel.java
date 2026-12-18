@@ -220,7 +220,12 @@ public class SubtitleViewModel extends ViewModel {
 
             @Override
             public void onResponse(Call call, Response response) throws IOException {
-                subtitle.setUrl(response.header("location"));
+                // 只用到 Location 头，读完立即关闭响应，否则每次请求都留下一个未释放的连接
+                try {
+                    subtitle.setUrl(response.header("location"));
+                } finally {
+                    response.close();
+                }
                 subtitleLoader.loadSubtitle(subtitle);
             }
         });

@@ -194,7 +194,9 @@ public class OkHttpDataSource extends BaseDataSource implements HttpDataSource {
         Response response;
         ResponseBody responseBody;
         try {
-            this.response = callFactory.newCall(request).execute();
+            // 记住 Call：取消加载时主动断开，否则加载线程会一直阻塞到读超时
+            this.currentCall = callFactory.newCall(request);
+            this.response = currentCall.execute();
             response = this.response;
             responseBody = Assertions.checkNotNull(response.body());
             responseByteStream = responseBody.byteStream();
@@ -424,7 +426,14 @@ public class OkHttpDataSource extends BaseDataSource implements HttpDataSource {
     /**
      * Closes the current connection quietly, if there is one.
      */
+    @Nullable
+    private Call currentCall;
+
     private void closeConnectionQuietly() {
+        if (currentCall != null) {
+            currentCall.cancel();
+            currentCall = null;
+        }
         if (response != null) {
             Assertions.checkNotNull(response.body()).close();
             response = null;

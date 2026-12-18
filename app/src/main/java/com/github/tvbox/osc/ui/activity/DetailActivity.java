@@ -249,7 +249,11 @@ public class DetailActivity extends BaseActivity {
                 public void onReceive(Context context, Intent intent) {
                     String action = intent.getAction();
                     if (action != null && action.equals(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)) {
-                        openBackgroundPlay = Hawk.get(HawkConfig.BACKGROUND_PLAY_TYPE, 0) == 1 && playFragment.getPlayer() != null && playFragment.getPlayer().isPlaying();
+                        // 本分支不显示预览，playFragment 恒为 null；旧版本留下的后台播放设置会让这里空指针
+                        openBackgroundPlay = Hawk.get(HawkConfig.BACKGROUND_PLAY_TYPE, 0) == 1
+                                && playFragment != null
+                                && playFragment.getPlayer() != null
+                                && playFragment.getPlayer().isPlaying();
                     }
                 }
             };
@@ -700,14 +704,17 @@ public class DetailActivity extends BaseActivity {
         try {
             if (vodInfo.seriesMap.get(vodInfo.playFlag).size() <= vodInfo.getplayIndex()) {
                 vodInfo.playIndex = 0;
+                vodInfo.playGroup = 0;
             }
             if (vodInfo.seriesMap.get(vodInfo.playFlag) != null) {
                 int playIndex = this.vodInfo.getplayIndex();
-                if (vodInfo.seriesMap.get(vodInfo.playFlag).size() >= playIndex) {
+                // 下标等于集数时就越界了，必须是严格小于
+                if (vodInfo.seriesMap.get(vodInfo.playFlag).size() > playIndex) {
                     vodInfo.seriesMap.get(vodInfo.playFlag).get(playIndex).selected = true;
                 } else {
                     // 到了这里说明当前选中的播放源总播放集数 小于 上次选中的播放源的总集数
                     vodInfo.playGroup = 0;
+                    vodInfo.playIndex = 0;
                 }
             }
 
@@ -1597,7 +1604,7 @@ public class DetailActivity extends BaseActivity {
                 unregisterReceiver(pipActionReceiver);
                 pipActionReceiver = null;
             }
-            if (playFragment.getPlayer().isPlaying()) {
+            if (playFragment != null && playFragment.getPlayer() != null && playFragment.getPlayer().isPlaying()) {
                 playFragment.getVodController().togglePlay();
             }
         }

@@ -593,6 +593,10 @@ public class LivePlayActivity extends BaseActivity {
             mHandler.post(mHideSettingLayoutRun);
         } else if (tvLeftChannelListLayout.getVisibility() == View.INVISIBLE & tvRightSettingLayout.getVisibility() == View.INVISIBLE) {
             //重新载入上一次状态
+            // 直播列表在后台解析，加载完成前列表还是空的；此时连按确定会走到这里
+            if (currentChannelGroupIndex < 0 || currentChannelGroupIndex >= liveChannelGroupList.size()) {
+                return;
+            }
             liveChannelItemAdapter.setNewData(getLiveChannels(currentChannelGroupIndex));
             if (currentLiveChannelIndex > -1)
                 mChannelGridView.scrollToPosition(currentLiveChannelIndex);
@@ -2124,6 +2128,9 @@ public class LivePlayActivity extends BaseActivity {
     }
 
     private boolean isNeedInputPassword(int groupIndex) {
+        if (groupIndex < 0 || groupIndex >= liveChannelGroupList.size()) {
+            return false;
+        }
         return !liveChannelGroupList.get(groupIndex).getGroupPassword().isEmpty()
                 && !isPasswordConfirmed(groupIndex);
     }
@@ -2141,6 +2148,9 @@ public class LivePlayActivity extends BaseActivity {
     }
 
     private ArrayList<LiveChannelItem> getLiveChannels(int groupIndex) {
+        if (groupIndex < 0 || groupIndex >= liveChannelGroupList.size()) {
+            return new ArrayList<>();
+        }
         if (!isNeedInputPassword(groupIndex)) {
             return liveChannelGroupList.get(groupIndex).getLiveChannels();
         } else {

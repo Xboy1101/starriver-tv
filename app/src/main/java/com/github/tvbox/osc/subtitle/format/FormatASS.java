@@ -165,6 +165,10 @@ public class FormatASS implements TimedTextFileFormat {
                             if (line.startsWith("Dialogue:")) {
                                 //we parse the dialogue
                                 caption = parseDialogueForASS(line.split(":", 2)[1].trim().split(",", 10), dialogueFormat, timer, tto);
+                                if (caption == null) {
+                                    // 一条畸形 Dialogue 不该让整份字幕加载失败，跳过它
+                                    tto.warnings += "skipped malformed dialogue line.\n\n";
+                                }
                                 //and save the caption
                                 int key = caption.start.mseconds;
                                 //in case the key is already there, we increase it by a millisecond, since no duplicates are allowed
@@ -483,6 +487,10 @@ public class FormatASS implements TimedTextFileFormat {
 
         Subtitle newCaption = new Subtitle();
 
+        // 字段不足 10 段说明这一行不完整，交给调用方跳过
+        if (line == null || line.length < 10) {
+            return null;
+        }
         //all information from fields 10 onwards are the caption text therefore needn't be split
         String captionText = line[9];
         //text is cleaned before being inserted into the caption

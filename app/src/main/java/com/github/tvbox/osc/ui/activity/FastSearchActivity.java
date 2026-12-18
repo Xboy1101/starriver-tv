@@ -92,6 +92,8 @@ public class FastSearchActivity extends BaseActivity {
     private String searchFilterKey = "";    // 过滤的key
     private HashMap<String, ArrayList<Movie.Video>> resultVods; // 搜索结果
     private final List<String> quickSearchWord = new ArrayList<>();
+    /** 上一次生成分词所用的片名：手机推送第二次搜索时片名会变，需要重新生成 */
+    private String lastFenciTitle = "";
 
     // 结果排序：先缓冲 1.2 秒再按可播性排序刷新，避免结果边到边跳；总等待最多 12 秒
     private static final long FLUSH_DELAY_MS = 1200;
@@ -419,9 +421,10 @@ public class FastSearchActivity extends BaseActivity {
     }
 
     private void fenci() {
-        if (!quickSearchWord.isEmpty()) return; // 已有分词结果就不再重复生成
+        if (!quickSearchWord.isEmpty() && searchTitle.equals(lastFenciTitle)) return; // 同一片名已有分词结果就不再重复生成
         // 本地生成候选关键词。原实现调用第三方分词接口，会把片名明文外发，
         // 且请求里带着硬编码的 app_key/sign，与隐私声明冲突。
+        lastFenciTitle = searchTitle;
         quickSearchWord.clear();
         quickSearchWord.addAll(SearchKeywords.from(searchTitle));
         EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_WORD, quickSearchWord));

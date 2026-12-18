@@ -243,12 +243,26 @@ public class AppsActivity extends BaseActivity {
         super.onBackPressed();
     }
 
+    /** 按包名重新定位列表下标，找不到返回 -1 */
+    private int findAppPosition(String pkg) {
+        if (pkg == null || appsAdapter == null || appsAdapter.getData() == null) return -1;
+        for (int i = 0; i < appsAdapter.getData().size(); i++) {
+            AppInfo info = appsAdapter.getData().get(i);
+            if (info != null && pkg.equals(info.getPack())) return i;
+        }
+        return -1;
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         // if clicked and App is already uninstalled
+        // 卸载后只处理一次：处理完立即复位。旧写法这两个值一直保留，之后每次回到页面
+        // 都会按旧下标再删一条，最终越界崩溃
         if (isUnInstallClicked && !appInstalledOrNot(packageName)) {
-            appsAdapter.remove(appPosition);
+            isUnInstallClicked = false;
+            int pos = findAppPosition(packageName);
+            if (pos >= 0) appsAdapter.remove(pos);
 //            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_APP_REFRESH));
         }
     }

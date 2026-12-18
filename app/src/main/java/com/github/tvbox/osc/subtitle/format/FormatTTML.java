@@ -48,12 +48,33 @@ import javax.xml.parsers.DocumentBuilderFactory;
 
 public class FormatTTML implements TimedTextFileFormat {
 
+    private static void harden(DocumentBuilderFactory dbFactory) {
+        String[] features = {
+                "http://apache.org/xml/features/disallow-doctype-decl",
+                "http://xml.org/sax/features/external-general-entities",
+                "http://xml.org/sax/features/external-parameter-entities",
+        };
+        for (String f : features) {
+            try {
+                dbFactory.setFeature(f, true);
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            dbFactory.setXIncludeAware(false);
+            dbFactory.setExpandEntityReferences(false);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public TimedTextObject parseFile(String fileName, InputStream is) throws IOException, FatalParsingException {
 
         TimedTextObject tto = new TimedTextObject();
         tto.fileName = fileName;
 
         DocumentBuilderFactory dbFactory = DocumentBuilderFactory.newInstance();
+        // 字幕文件来自网络，禁用 DTD 与外部实体，防止 XXE
+        harden(dbFactory);
         DocumentBuilder dBuilder;
         try {
             dBuilder = dbFactory.newDocumentBuilder();

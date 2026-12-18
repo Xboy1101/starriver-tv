@@ -28,11 +28,13 @@ import org.json.JSONObject;
 
 public class PlayService extends Service {
 	static String videoInfo = "星河 TV&&第一集";
-    private static MyVideoView videoView;
+    /** 播放器通过它交给服务，onStartCommand 取走后立即清空，不让静态字段长期持有播放页。 */
+    private static volatile MyVideoView pendingVideoView;
+    private MyVideoView videoView;
 
     public static void start(MyVideoView controller,String currentVideoInfo) {
         videoInfo = currentVideoInfo;
-        PlayService.videoView = controller;
+        PlayService.pendingVideoView = controller;
         ContextCompat.startForegroundService(App.getInstance(), new Intent(App.getInstance(), PlayService.class));
     }
 
@@ -58,6 +60,15 @@ public class PlayService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
     	startForeground(NOTIFICATION_ID, buildNotification());
+        MyVideoView handedOver = pendingVideoView;
+        if (handedOver != null) videoView = handedOver;
+        pendingVideoView = null;
+        // 服务被系统重新拉起（或 stop 之后迟到的 startService）时没有播放器可接，直接退出，
+        // 否则下面的 start() 会空指针
+        if (videoView == null) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         videoView.start();
         return START_NOT_STICKY;
     }
@@ -111,6 +122,7 @@ public class PlayService extends Service {
     public void onDestroy() {
         EventBus.getDefault().unregister(this);
         stopForeground(true);
+        videoView = null;
     }
 
     @Nullable

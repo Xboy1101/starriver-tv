@@ -35,14 +35,18 @@ public class ConfirmClearDialog extends BaseDialog {
                 // if removing all Favorites
                 if (type == "Collect") {
                     List<VodCollect> vodInfoList = new ArrayList<>();
-                    CollectActivity.collectAdapter.setNewData(vodInfoList);
-                    CollectActivity.collectAdapter.notifyDataSetChanged();
+                    if (CollectActivity.collectAdapter != null) {
+                        CollectActivity.collectAdapter.setNewData(vodInfoList);
+                        CollectActivity.collectAdapter.notifyDataSetChanged();
+                    }
                     RoomDataManger.deleteVodCollectAll();
                     // if removing all History
                 } else if (type == "History") {
                     List<VodInfo> vodInfoList = new ArrayList<>();
-                    HistoryActivity.historyAdapter.setNewData(vodInfoList);
-                    HistoryActivity.historyAdapter.notifyDataSetChanged();
+                    if (HistoryActivity.historyAdapter != null) {
+                        HistoryActivity.historyAdapter.setNewData(vodInfoList);
+                        HistoryActivity.historyAdapter.notifyDataSetChanged();
+                    }
                     RoomDataManger.deleteVodRecordAll();
                 }
 

@@ -17,7 +17,8 @@ public class SearchHelper {
     public static HashMap<String, String> getSourcesForSearch() {
         String api = Hawk.get(HawkConfig.API_URL, HomeActivity.getRes().getString(R.string.app_source));
         if (api.isEmpty()) {
-            return null;
+            // 没配置地址时返回空表而不是 null：调用方（搜索页「筛选源」弹窗）会直接对它做 containsKey/size
+            return new HashMap < > ();
         }
         HashMap < String, String > mCheckSources = new HashMap < > ();
         try {        	

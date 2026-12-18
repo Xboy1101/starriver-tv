@@ -12,6 +12,7 @@ import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.Message;
 import android.os.SystemClock;
 import android.text.TextUtils;
@@ -1551,6 +1552,7 @@ public class PlayFragment extends BaseLazyFragment {
             hasNext = mVodInfo.getplayIndex() + 1 < mVodInfo.seriesMap.get(mVodInfo.playFlag).size();
         }
         if (!hasNext) {
+            if (mVodInfo == null) return;
             if(mVodInfo.reverseSort){
                 Toast.makeText(requireContext(), "已经是第一集了", Toast.LENGTH_SHORT).show();
             }else {
@@ -1580,6 +1582,7 @@ public class PlayFragment extends BaseLazyFragment {
             hasPre = mVodInfo.getplayIndex() - 1 >= 0;
         }
         if (!hasPre) {
+            if (mVodInfo == null) return;
             if(mVodInfo.reverseSort){
                 Toast.makeText(requireContext(), "已经是最后一集了", Toast.LENGTH_SHORT).show();
             }else {
@@ -2820,7 +2823,16 @@ public class PlayFragment extends BaseLazyFragment {
                         boolean parseWV = rs.optInt("parse", 0) == 1;
                         if (parseWV) {
                             String wvUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
-                            loadWebView(wvUrl, session);
+                            // 这里跑在 parseThreadPool 工作线程上；创建/挂载 WebView 必须回到主线程，
+                            // 否则 addContentView 会抛 CalledFromWrongThreadException
+                            if (!isAdded()) return;
+                            requireActivity().runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (isStaleSession(session)) return;
+                                    loadWebView(wvUrl, session);
+                                }
+                            });
                         } else {
                             playUrl(rs.optString("url", ""), headers);
                         }
@@ -3071,45 +3083,55 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     void stopLoadWebView(boolean destroy) {
-        if (mActivity == null) return;
-        if (!isAdded()) return;
+        // 销毁是为了释放资源：Fragment 已 detach 或 Activity 正在 finish 时也必须执行，
+        // 否则按返回键退出播放页这条最常见的路径会留下一个没销毁的 WebView
+        if (destroy && mActivity == null) return;
+        if (!destroy && (mActivity == null || !isAdded())) return;
         // 一次取 Activity：isAdded() 与 requireActivity() 之间 detach 会抛 IllegalStateException
         android.app.Activity activity = getActivity();
-        if (activity == null || activity.isFinishing()) return;
+        if (activity == null) return;
+        if (!destroy && activity.isFinishing()) return;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            // 已在主线程：同步执行，Activity 销毁过程中 post 的 Runnable 可能来不及跑
+            stopLoadWebViewOnMain(destroy);
+            return;
+        }
         activity.runOnUiThread(new Runnable() {
             @Override
             public void run() {
-
-                if (mXwalkWebView != null) {
-                    mXwalkWebView.stopLoading();
-                    mXwalkWebView.loadUrl("about:blank");
-                    if (destroy) {
-//                        mXwalkWebView.clearCache(true);
-                        mXwalkWebView.removeAllViews();
-                        // destroy() 前必须先从父布局摘掉，否则残留视图随 Activity 累积
-                        if (mXwalkWebView.getParent() instanceof ViewGroup) {
-                            ((ViewGroup) mXwalkWebView.getParent()).removeView(mXwalkWebView);
-                        }
-                        mXwalkWebView.onDestroy();
-                        mXwalkWebView = null;
-                    }
-                }
-                if (mSysWebView != null) {
-                    mSysWebView.stopLoading();
-                    mSysWebView.loadUrl("about:blank");
-                    if (destroy) {
-//                        mSysWebView.clearCache(true);
-                        mSysWebView.removeAllViews();
-                        // destroy() 前必须先从父布局摘掉，否则残留视图随 Activity 累积
-                        if (mSysWebView.getParent() instanceof ViewGroup) {
-                            ((ViewGroup) mSysWebView.getParent()).removeView(mSysWebView);
-                        }
-                        mSysWebView.destroy();
-                        mSysWebView = null;
-                    }
-                }
+                stopLoadWebViewOnMain(destroy);
             }
         });
+    }
+
+    /** 只能在主线程调用。 */
+    private void stopLoadWebViewOnMain(boolean destroy) {
+        if (mXwalkWebView != null) {
+            mXwalkWebView.stopLoading();
+            mXwalkWebView.loadUrl("about:blank");
+            if (destroy) {
+                mXwalkWebView.removeAllViews();
+                // destroy() 前必须先从父布局摘掉，否则残留视图随 Activity 累积
+                if (mXwalkWebView.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) mXwalkWebView.getParent()).removeView(mXwalkWebView);
+                }
+                mXwalkWebView.onDestroy();
+                mXwalkWebView = null;
+            }
+        }
+        if (mSysWebView != null) {
+            mSysWebView.stopLoading();
+            mSysWebView.loadUrl("about:blank");
+            if (destroy) {
+                mSysWebView.removeAllViews();
+                // destroy() 前必须先从父布局摘掉，否则残留视图随 Activity 累积
+                if (mSysWebView.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) mSysWebView.getParent()).removeView(mSysWebView);
+                }
+                mSysWebView.destroy();
+                mSysWebView = null;
+            }
+        }
     }
 
     boolean checkVideoFormat(String url) {

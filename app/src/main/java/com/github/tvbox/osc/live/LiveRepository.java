@@ -257,6 +257,8 @@ public final class LiveRepository {
                 bean.setApi(api);
                 bean.setType(3);
                 bean.setExt(ext);
+                // getJar() 默认是 null，JsLoader 里直接 jar.isEmpty() 会空指针，.js 形式的直播源因此一直加载失败
+                bean.setJar("");
                 Spider spider = ApiConfig.get().getCSP(bean);
                 if (spider == null) {
                     LOG.e("spider live " + name + ": spider 加载失败（normal 版不支持脚本源？）");
@@ -297,11 +299,16 @@ public final class LiveRepository {
             if (!groupElement.isJsonObject()) continue;
             JsonObject groupObj = groupElement.getAsJsonObject();
             if (!groupObj.has("channels") || !groupObj.get("channels").isJsonArray()) continue;
-            String group = groupObj.has("group") ? groupObj.get("group").getAsString().trim() : LiveSourceParser.UNGROUPED;
+            // 字段值可能是 null / 对象 / 数组，直接 getAsString 会抛异常并让整份直播源失效
+            String group = groupObj.has("group") ? jsonString(groupObj, "group") : null;
+            if (group == null || group.trim().isEmpty()) group = LiveSourceParser.UNGROUPED;
+            group = group.trim();
             for (JsonElement channelElement : groupObj.getAsJsonArray("channels")) {
                 if (!channelElement.isJsonObject()) continue;
                 JsonObject channel = channelElement.getAsJsonObject();
-                String name = channel.has("name") ? channel.get("name").getAsString().trim() : "";
+                String name = channel.has("name") ? jsonString(channel, "name") : null;
+                if (name == null) name = "";
+                name = name.trim();
                 if (!channel.has("urls") || !channel.get("urls").isJsonArray()) continue;
                 for (JsonElement urlElement : channel.getAsJsonArray("urls")) {
                     if (!urlElement.isJsonPrimitive()) continue;

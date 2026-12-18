@@ -142,14 +142,16 @@ public final class StreamProbe {
                 || lower.endsWith(".webm") || lower.endsWith(".mov")) {
             return true;
         }
-        return u.toLowerCase(Locale.ROOT).contains(".m3u8");
+        // 只看去掉 query/fragment 之后的路径：像 /api?url=http://cdn/a.m3u8 这类需要解析的网页地址
+        // 不能当成 HLS 直链，否则探测必然失败，还会把站点误判成「直链不可用」
+        return false;
     }
 
     public static boolean isHlsUrl(String url) {
         if (url == null) return false;
         String lower = url.trim().toLowerCase(Locale.ROOT);
         String clean = stripQueryAndFragment(lower);
-        return clean.endsWith(".m3u8") || clean.endsWith(".m3u") || lower.contains(".m3u8");
+        return clean.endsWith(".m3u8") || clean.endsWith(".m3u");
     }
 
     /** 探测单条播放 URL 的真实可播性（默认 LIGHT 模式） */
@@ -710,8 +712,14 @@ public final class StreamProbe {
         if (baseUrl == null || baseUrl.isEmpty()) return target;
         try {
             return URI.create(baseUrl).resolve(target).toString();
-        } catch (Throwable ignored) {
-            return target;
+        } catch (IllegalArgumentException illegal) {
+            // 分片名含未编码的中文或空格时 URI 解析会抛异常；只把非法字符做百分号编码后重试，
+            // 不要原样返回相对路径（调用方拿着相对地址去请求必然失败）
+            try {
+                return URI.create(baseUrl).resolve(PlaylistFilter.encodeIllegalUrlChars(target)).toString();
+            } catch (Throwable ignored) {
+                return target;
+            }
         }
     }
 

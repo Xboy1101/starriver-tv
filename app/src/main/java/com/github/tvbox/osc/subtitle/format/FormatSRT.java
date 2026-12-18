@@ -99,10 +99,21 @@ public class FormatSRT implements TimedTextFileFormat {
                         lineCounter++;
                         line = br.readLine().trim();
                         String text = "";
-                        while (!line.isEmpty()) {
-                            text += line + "<br />";
-                            line = br.readLine().trim();
+                        // 文件在最后一条正文的换行处结束时 readLine() 返回 null；
+                        // 此时应当保存当前字幕，而不是让 .trim() 抛空指针把这一条丢掉
+                        while (true) {
+                            String next = br.readLine();
+                            if (next == null) {
+                                line = "";
+                                break;
+                            }
                             lineCounter++;
+                            next = next.trim();
+                            if (next.isEmpty()) {
+                                line = next;
+                                break;
+                            }
+                            text += next + "<br />";
                         }
                         caption.content = text;
                         int key = caption.start.mseconds;
@@ -114,10 +125,13 @@ public class FormatSRT implements TimedTextFileFormat {
                         tto.captions.put(key, caption);
                     }
                     //we go to next blank
-                    while (!line.isEmpty()) {
-                        line = br.readLine().trim();
+                    while (line != null && !line.isEmpty()) {
+                        line = br.readLine();
+                        if (line == null) break;
+                        line = line.trim();
                         lineCounter++;
                     }
+                    if (line == null) break;
                     caption = new Subtitle();
                 }
                 line = br.readLine();

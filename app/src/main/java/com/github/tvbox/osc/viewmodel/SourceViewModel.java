@@ -879,7 +879,13 @@ public class SourceViewModel extends ViewModel {
                     e.printStackTrace();
                 }
             } else {
-                pushUrl = URLDecoder.decode(pushUrl);
+                // vod_id 来自站点，带非法的 % 时 decode 会抛 IllegalArgumentException；这里在主线程，必须兜住
+                try {
+                    pushUrl = URLDecoder.decode(pushUrl);
+                } catch (Throwable th) {
+                    postDetailFailure(serial);
+                    return;
+                }
             }
             sourceKey = "push_agent";
             urlid = pushUrl;

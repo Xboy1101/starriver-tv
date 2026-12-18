@@ -60,17 +60,24 @@ public class FileUtils {
     }
 
     public static byte[] readSimple(File src) {
-        try {
-            BufferedInputStream bis = new BufferedInputStream(new FileInputStream(src));
-            int len = bis.available();
-            byte[] data = new byte[len];
-            bis.read(data);
-            bis.close();
-            return data;
+        // read() 不保证一次读完，循环读到 EOF；流在异常路径上也关闭
+        try (BufferedInputStream bis = new BufferedInputStream(new FileInputStream(src))) {
+            return readFully(bis, bis.available());
         } catch (IOException e) {
             e.printStackTrace();
         }
         return null;
+    }
+
+    /** 循环读取直到 EOF 或流结束；以 {@code hint} 作为初始容量。 */
+    private static byte[] readFully(InputStream in, int hint) throws IOException {
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream(Math.max(hint, 64));
+        byte[] buf = new byte[8192];
+        int len;
+        while ((len = in.read(buf)) > 0) {
+            bos.write(buf, 0, len);
+        }
+        return bos.toByteArray();
     }
 
     public static String readFileToString(String path, String charsetName) {
@@ -99,19 +106,14 @@ public class FileUtils {
     }
 
     public static void copyFile(File source, File dest) throws IOException {
-        InputStream is = null;
-        OutputStream os = null;
-        try {
-            is = new FileInputStream(source);
-            os = new FileOutputStream(dest);
-            byte[] buffer = new byte[1024];
+        // 源文件不存在时 is 为 null，旧写法在 finally 里 close 会抛 NPE 把真正的 FileNotFoundException 盖掉
+        try (InputStream is = new FileInputStream(source);
+             OutputStream os = new FileOutputStream(dest)) {
+            byte[] buffer = new byte[8192];
             int length;
             while ((length = is.read(buffer)) > 0) {
                 os.write(buffer, 0, length);
             }
-        } finally {
-            is.close();
-            os.close();
         }
     }
     public static String getRootPath() {
@@ -386,11 +388,8 @@ public class FileUtils {
     }
 
     public static String read(InputStream is) {
-        try {
-            byte[] data = new byte[is.available()];
-            is.read(data);
-            is.close();
-            return new String(data, StandardCharsets.UTF_8);
+        try (InputStream in = is) {
+            return new String(readFully(in, in.available()), StandardCharsets.UTF_8);
         } catch (IOException e) {
             e.printStackTrace();
             return "";

@@ -27,9 +27,13 @@ public class CustomWebReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        // 该接收器在清单里是导出的，任何应用都能发广播过来；不带 action 字段时直接忽略，避免空指针
         if (action.equals(intent.getAction()) && intent.getExtras() != null) {
             Object refreshObj = null;
             String action = intent.getExtras().getString("action");
+            if (action == null) {
+                return;
+            }
             if (action.equals(REFRESH_PARSE)) {
                 /*String name = intent.getExtras().getString("name");
                 String url = intent.getExtras().getString("url");*/

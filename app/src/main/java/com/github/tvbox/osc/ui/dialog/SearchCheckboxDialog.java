@@ -41,7 +41,7 @@ public class SearchCheckboxDialog extends BaseDialog{
         setCanceledOnTouchOutside(false);
         setCancelable(true);
         mSourceList = sourceList;
-        mCheckSourcees = checkedSources;
+        mCheckSourcees = checkedSources == null ? new HashMap < String, String > () : checkedSources;
         setContentView(R.layout.dialog_checkbox_search);
         initView(context);
     }

@@ -102,7 +102,12 @@ public class VodInfo implements Serializable {
     private int extractNumber(String name) {
         java.util.regex.Matcher matcher = getPattern("\\d+").matcher(name);
         if (matcher.find()) {
-            return Integer.parseInt(matcher.group());
+            String digits = matcher.group();
+            // 集名里可能带日期时间这类超过 int 范围的数字串，parseInt 会抛异常；当作没有集号处理
+            if (digits.length() > 9) {
+                return 0;
+            }
+            return Integer.parseInt(digits);
         }
         return 0;
     }

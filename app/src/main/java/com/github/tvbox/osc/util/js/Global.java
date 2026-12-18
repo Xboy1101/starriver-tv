@@ -227,14 +227,15 @@ public class Global {
             }
             if (op.has("type")) {
                 try {
-                    mType = ((Double) op.get("type")).intValue();
+                    // JS 传整数时这里是 Integer 而不是 Double，强转会失败并让参数保持默认值
+                    mType = op.get("type") instanceof Number ? ((Number) op.get("type")).intValue() : mType;
                 } catch (Exception e) {
                     e.printStackTrace();
                 }
             }
             if (op.has("long")) {
                 try {
-                    mLong = ((Double) op.get("long")).intValue();
+                    mLong = op.get("long") instanceof Number ? ((Number) op.get("long")).intValue() : mLong;
                 } catch (Exception e) {
                     e.printStackTrace();
                 }
@@ -305,14 +306,15 @@ public class Global {
             }
             if (op.has("type")) {
                 try {
-                    mType = ((Double) op.get("type")).intValue();
+                    // JS 传整数时这里是 Integer 而不是 Double，强转会失败并让参数保持默认值
+                    mType = op.get("type") instanceof Number ? ((Number) op.get("type")).intValue() : mType;
                 } catch (Exception e) {
                     e.printStackTrace();
                 }
             }
             if (op.has("long")) {
                 try {
-                    mLong = ((Double) op.get("long")).intValue();
+                    mLong = op.get("long") instanceof Number ? ((Number) op.get("long")).intValue() : mLong;
                 } catch (Exception e) {
                     e.printStackTrace();
                 }

@@ -58,9 +58,10 @@ public class CheckboxSearchAdapter extends ListAdapter<SourceBean, CheckboxSearc
         SourceBean sourceBean = data.get(pos);
         holder.oneSearchSource.setOnCheckedChangeListener(null);
         holder.oneSearchSource.setText(sourceBean.getName());        
-        if (mCheckedSources != null) {
-            holder.oneSearchSource.setChecked(mCheckedSources.containsKey(sourceBean.getKey()));
+        if (mCheckedSources == null) {
+            mCheckedSources = new HashMap < String, String > ();
         }
+        holder.oneSearchSource.setChecked(mCheckedSources.containsKey(sourceBean.getKey()));
         holder.oneSearchSource.setTag(sourceBean);
         holder.oneSearchSource.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override

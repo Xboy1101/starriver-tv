@@ -337,8 +337,9 @@ public class HomeActivity extends BaseActivity {
                 Toast.makeText(HomeActivity.this, getString(R.string.hm_cache_del), Toast.LENGTH_SHORT).show();
                 if(dataInitOk && jarInitOk){
                     String cspCachePath = FileUtils.getFilePath()+"/csp/";
+                    // 站点没有配置 jar 时 getJar() 返回 null
                     String jar=ApiConfig.get().getHomeSourceBean().getJar();
-                    String jarUrl=!jar.isEmpty()?jar:ApiConfig.get().getSpider();
+                    String jarUrl=(jar != null && !jar.isEmpty())?jar:ApiConfig.get().getSpider();
                     File cspCacheDir = new File(cspCachePath + MD5.string2MD5(jarUrl)+".jar");
                     if (!cspCacheDir.exists()){
                         reloadHome();
@@ -690,6 +691,8 @@ public class HomeActivity extends BaseActivity {
                 mHandler.post(new Runnable() {
                     @Override
                     public void run() {
+                        // 加载配置期间首页可能已被重建（长按品牌/历史），旧实例已销毁，再弹窗会抛 BadTokenException
+                        if (isFinishing() || isDestroyed()) return;
                         if (dialog == null)
                             dialog = new TipDialog(HomeActivity.this, msg, getString(R.string.hm_retry), getString(R.string.hm_cancel), new TipDialog.OnListener() {
                                 @Override

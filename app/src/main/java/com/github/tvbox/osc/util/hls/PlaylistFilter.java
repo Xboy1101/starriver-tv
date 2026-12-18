@@ -778,15 +778,45 @@ public final class PlaylistFilter {
         return line.substring(0, m.start(1)) + resolved + line.substring(m.end(1));
     }
 
-    static String resolveUrl(String baseUrl, String target) {
+    public static String resolveUrl(String baseUrl, String target) {
         if (target == null || target.isEmpty()) return "";
         if (target.startsWith("http://") || target.startsWith("https://")) return target;
         if (baseUrl == null || baseUrl.isEmpty()) return target;
         try {
             return URI.create(baseUrl).resolve(target).toString();
-        } catch (Throwable ignored) {
-            return target;
+        } catch (IllegalArgumentException illegal) {
+            // 分片名含未编码的中文或空格时 URI 解析会抛异常；编码非法字符后重试，不要原样返回相对路径
+            try {
+                return URI.create(baseUrl).resolve(encodeIllegalUrlChars(target)).toString();
+            } catch (Throwable ignored) {
+                return target;
+            }
         }
+    }
+
+    private static final char[] HEX = "0123456789ABCDEF".toCharArray();
+
+    /**
+     * 把 URL 里 URI 解析器不接受的字符（空格、控制字符、中文等非 ASCII）做 UTF-8 百分号编码，
+     * ASCII 可见字符（含 ? & = % # / ）原样保留，不改变 URL 结构。
+     */
+    public static String encodeIllegalUrlChars(String url) {
+        if (url == null) return null;
+        StringBuilder sb = new StringBuilder(url.length());
+        for (int i = 0; i < url.length(); ) {
+            int cp = url.codePointAt(i);
+            int n = Character.charCount(cp);
+            if (cp > 0x20 && cp < 0x7F) {
+                sb.appendCodePoint(cp);
+            } else {
+                byte[] enc = new String(Character.toChars(cp)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                for (byte b : enc) {
+                    sb.append('%').append(HEX[(b >> 4) & 0xF]).append(HEX[b & 0xF]);
+                }
+            }
+            i += n;
+        }
+        return sb.toString();
     }
 
     private static String extractDirKey(String url) {

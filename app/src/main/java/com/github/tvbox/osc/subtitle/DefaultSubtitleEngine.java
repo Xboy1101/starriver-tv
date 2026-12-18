@@ -96,7 +96,10 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
                     if (!cacheDir.exists()) {
                         cacheDir.mkdirs();
                     }
-                    String subtitleFile = subtitleFileCacheDir + subtitleLoadSuccessResult.fileName;
+                    // 缓存文件名带上缓存键的摘要：不同站点可能对每个字幕都返回同一个 filename，否则各集会互相覆盖
+                    String subtitleFile = subtitleFileCacheDir
+                            + (capturedCacheKey == null ? "" : MD5.string2MD5(capturedCacheKey) + "_")
+                            + SubtitleLoader.safeCacheName(subtitleLoadSuccessResult.fileName);
                     File cacheSubtitleFile = new File(subtitleFile);
                     boolean writeResult = FileUtils.writeSimple(subtitleLoadSuccessResult.content.getBytes(), cacheSubtitleFile);
                     if (writeResult && capturedCacheKey != null) {

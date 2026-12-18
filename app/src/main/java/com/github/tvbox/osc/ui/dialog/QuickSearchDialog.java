@@ -54,6 +54,19 @@ public class QuickSearchDialog extends BaseDialog {
         }
     }
 
+    /**
+     * 调用方在 show() 之后还会 setOnDismissListener，Dialog 的 dismiss 监听只保留最后一个，
+     * 构造函数里挂的「注销 EventBus」因此永远不执行，弹窗和页面会一直留在 EventBus 里。
+     * 重写 dismiss()，注销不再依赖监听器。
+     */
+    @Override
+    public void dismiss() {
+        if (EventBus.getDefault().isRegistered(this)) {
+            EventBus.getDefault().unregister(this);
+        }
+        super.dismiss();
+    }
+
     private void init(Context context) {
         EventBus.getDefault().register(this);
         setOnDismissListener(new DialogInterface.OnDismissListener() {

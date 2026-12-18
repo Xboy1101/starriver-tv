@@ -322,9 +322,13 @@ public abstract class BaseActivity extends AppCompatActivity implements CustomAd
 
     // takagen99: Added Theme Color
     public int getThemeColor() {
+        // 这个方法在列表每一行绑定都会调用，TypedArray 用完要 recycle
         TypedArray a = mContext.obtainStyledAttributes(R.styleable.themeColor);
-        int themeColor = a.getColor(R.styleable.themeColor_color_theme, 0);
-        return themeColor;
+        try {
+            return a.getColor(R.styleable.themeColor_color_theme, 0);
+        } finally {
+            a.recycle();
+        }
     }
 
     protected static BitmapDrawable globalWp = null;

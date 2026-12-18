@@ -37,7 +37,11 @@ public class DriveAdapter extends BaseQuickAdapter<DriveFolderFile, BaseViewHold
             item.isDelMode = isDelMode;
             if(item.getDriveType() == StorageDriveType.TYPE.WEBDAV
                     || item.getDriveType() == StorageDriveType.TYPE.ALISTWEB) {
-                this.getViewByPosition(pos, R.id.imgConfig).setVisibility(isDelMode ? View.GONE : View.VISIBLE);
+                // 屏幕外的条目没有已布局的子 View，getViewByPosition 会返回 null
+                View cfgView = this.getViewByPosition(pos, R.id.imgConfig);
+                if (cfgView != null) {
+                    cfgView.setVisibility(isDelMode ? View.GONE : View.VISIBLE);
+                }
             }
         }
     }
