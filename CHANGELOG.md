@@ -2,6 +2,48 @@
 
 本文件顶部是本分支（星河 TV）的变更；下方「上游历史」保留 Summer TV v1.0.17 – v1.0.24 的原始记录，供追溯。
 
+## v2.3.23（全量代码审查修复 + 磁力缓存后台清理）
+
+来源：2026-12-18 全量代码审查（提交 `6419268` 及后续 Thunder 清理改造）。共修 41 项缺陷，明细见审计报告；
+下列为本版实际进包的重点变化。
+
+### 闪退修复
+
+- **解析接口 type=2**：响应要网页解析时在后台线程创建 WebView 导致 `CalledFromWrongThreadException`，现切回主线程。
+- **直播页**：列表加载完成前连按确定会越界；`getLiveChannels`/`isNeedInputPassword` 加边界保护。
+- **首页**：长按清缓存时站点无 `jar` 字段空指针；加载配置失败回调在已销毁的首页弹窗（BadTokenException）。
+- **搜索页**：未配置地址时「筛选源」弹窗点清除/勾选空指针；联想词改为本地生成（不再把输入内容发第三方接口）。
+- **应用抽屉**：卸载应用后每次回到页面按旧下标再删一条，最终越界（现在按包名重新定位并复位标志）。
+- **EPG**：节目时间格式不规范时 `format(null)` 空指针，进入直播台即闪退。
+- **详情页**：`Home` 键接收器在 `playFragment` 为 null 时解引用；`refreshList` 集数下标差一错误（`>=` 改为 `>`）。
+- **其他**：`push://` 地址解码异常未兜底；磁力文件名无扩展名越界；`CustomWebReceiver` 缺字段空指针；`VodController`
+  每次显示底栏都多一条每秒定时器；弹幕解析脏数字异常未捕获；`IjkMediaPlayer` 地址含 `.xml` 时主线程自旋最多 20 秒（已删除该无效分支）。
+
+### 安全与泄漏
+
+- **推送服务路径校验**：`/upload`、`/newFolder`、`/delFolder`、`/delFile` 统一校验落点在外部存储内，禁止删除根目录。
+- **推送服务令牌**：所有 POST 请求需带 `?token=…`（电视上显示的地址带令牌；网页脚本自动附带头），否则返回 403。
+- **退出播放页**：嗅探 WebView 在 `isFinishing()` 时不再跳过销毁；`PlayService` 不再用静态字段长期持有播放器。
+- **QuickSearchDialog**：EventBus 注销不再依赖会被覆盖的 dismiss 监听器。
+- **历史/收藏页**：`onDestroy` 释放静态 adapter；`RemoteServer.unzip` 流用完即关且限制单包解压 512 MB。
+- **FileUtils / SubtitleViewModel / OkHttpDataSource**：流与响应关闭，取消加载时 `Call.cancel()`。
+
+### 功能与健壮性
+
+- **字幕**：纯英文字幕检测不出编码时默认 UTF-8，二次播放不再丢字幕；`.ttml`/`.ssa` 分派修正；远程字幕下载限 16 MB；
+  缓存文件名净化去掉 `../` 并带缓存键摘要防互相覆盖；SRT 末尾无空行时不再丢最后一条；ASS 畸形行与两位小时修正。
+- **源解析**：`HtmlParser` 文档缓存改 ThreadLocal，避免多站并发搜索串结果；`.js` 直播源 `jar` 判空；`lives` 字段类型异常
+  不再让全部直播源失效；`Global` RSA 数字参数强转修正；`StreamProbe` 不再把解析地址当 HLS 直链；HLS 相对地址含空格时先编码。
+- **更新**：`JsLoader` 下载后校验 md5（与 `JarLoader` 一致）；`ExoMediaSourceHelper` 清洗非法请求头。
+- **Thunder**：`stop(true)` 把缓存目录删除/重建和旧线程池关闭移到后台单线程（`thunder-cleanup`）串行执行，
+  退出播放页不再在主线程删文件；`parse()` 在后台线程等清理完成后才开始新下载；`play()` 补空判断。
+
+### 验证
+
+- 编译通过；单元测试 170 个全部通过（新增 `SubtitleRobustnessTest`、`AuditRegressionTest`、`ThunderCleanupTest`，
+  扩充 `RemoteServerTest`）。
+- 真机验证项（发版前）：扫码打开推送页并成功提交；外挂英文字幕退出再进仍显示；直播加载时连按确定不闪退。
+
 ## v2.3.22（播放器/直播/切集状态专项修复）
 
 来源：审核包 `星河 TV -fixed-v2320-ee3c406-20261217`（Muse，基于 v2.3.20 快照延续；

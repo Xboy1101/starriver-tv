@@ -23,6 +23,8 @@ import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 public class Thunder {
 
@@ -33,6 +35,21 @@ public class Thunder {
     private static long currentTask = 0L;
     private static ArrayList<TorrentFileInfo> torrentFileInfoArrayList = null;
     private static ExecutorService threadPool = null;
+
+    /**
+     * 磁力缓存的清理线程：删除缓存目录（可能有很多文件）和关闭旧线程池都放到这个单线程里
+     * 串行执行，退出播放页的 onDestroy 不会再被文件 IO 拖住。
+     */
+    private static final ExecutorService CLEANUP_EXECUTOR = Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "thunder-cleanup");
+            t.setDaemon(true);
+            return t;
+        }
+    });
+    private static final Object CLEANUP_LOCK = new Object();
+    private static Future<?> pendingCleanup = null;
 
 
     private static void init(Context context) {
@@ -63,24 +80,67 @@ public class Thunder {
     }
 
     public static void stop(Boolean bool) {
-        if (currentTask > 0) {
-            XLTaskHelper.instance().stopTask(currentTask);
-            currentTask = 0L;
+        long stopTask = currentTask;
+        currentTask = 0L;
+        if (stopTask > 0) {
+            try {
+                XLTaskHelper.instance().stopTask(stopTask);
+            } catch (Throwable th) {
+                th.printStackTrace();
+            }
         }
-        if(bool){
-            torrentFileInfoArrayList = null;
-            // del cache file
-            File cache = new File(task_url.isEmpty()?cacheRoot:localPath);
-            recursiveDelete(cache);
-            if (!cache.exists())
-                cache.mkdirs();
-            if (threadPool != null) {
-                try {
-                    threadPool.shutdownNow();
-                    threadPool = null;
-                } catch (Throwable th) {
-
+        if (bool == null || !bool) {
+            return;
+        }
+        // 先同步摘除状态：调用方（onDestroy 所在主线程）返回后，其他线程看到的
+        // 就是空列表 / 空线程池，和旧实现的对外行为一致
+        torrentFileInfoArrayList = null;
+        final ExecutorService oldPool = threadPool;
+        threadPool = null;
+        // 落点在这里先算好：后面 task_url / localPath 可能被新的 parse 改掉
+        final File cache = new File(task_url.isEmpty() ? cacheRoot : localPath);
+        // 删缓存目录（可能很慢）、重建目录、关闭旧线程池全部挪到后台单线程串行执行。
+        // 之前这些都在主线程做，退出播放页返回详情页时会卡一下；现在立刻返回。
+        // 串行执行也避免了连续两次 stop 并发删同一个目录。
+        synchronized (CLEANUP_LOCK) {
+            pendingCleanup = CLEANUP_EXECUTOR.submit(new Runnable() {
+                @Override
+                public void run() {
+                    if (oldPool != null) {
+                        try {
+                            oldPool.shutdownNow();
+                        } catch (Throwable th) {
+                            th.printStackTrace();
+                        }
+                    }
+                    try {
+                        recursiveDelete(cache);
+                        if (!cache.exists()) {
+                            cache.mkdirs();
+                        }
+                    } catch (Throwable th) {
+                        th.printStackTrace();
+                    }
                 }
+            });
+        }
+    }
+
+    /**
+     * 等已排队的后台清理跑完。
+     * 只给已经在后台线程、马上要重新写缓存目录的入口（parse）调用；
+     * 不能放到主线程调用，否则等于把删除时间又加回退出播放页的路径上。
+     */
+    private static void awaitCleanup() {
+        Future<?> pending;
+        synchronized (CLEANUP_LOCK) {
+            pending = pendingCleanup;
+        }
+        if (pending != null) {
+            try {
+                pending.get(5, TimeUnit.SECONDS);
+            } catch (Throwable th) {
+                // 超时或被中断就放弃等待：解析继续，最坏情况是新下载和旧清理只差一次并发写
             }
         }
     }
@@ -99,6 +159,9 @@ public class Thunder {
     public static void parse(Context context, Movie.Video.UrlBean urlBean, ThunderCallback callback) {
         init(context);
         stop(true);
+        // 上面 stop 的删缓存已改为后台执行；这里（调用方在后台线程）等它完成，
+        // 避免旧清理还在删目录时新的下载已经开始写同一个目录
+        awaitCleanup();
         threadPool = Executors.newSingleThreadExecutor();
         torrentFileInfoArrayList=new ArrayList<>();
         playList=new ArrayList<>();
@@ -275,7 +338,13 @@ public class Thunder {
         }
         if (url.startsWith("tvbox-oth:")) {
             stop(false);
+            if (ed2kList == null || threadPool == null) {
+                return false;
+            }
             int idx = Integer.parseInt(url.substring(10));
+            if (idx < 0 || idx >= ed2kList.size()) {
+                return false;
+            }
             task_url=ed2kList.get(idx);
             name = XLTaskHelper.instance().getFileName(task_url);
             localPath = (new File(cacheRoot+File.separator+"temp",FileUtils.getFileNameWithoutExt(name)))+"/";
