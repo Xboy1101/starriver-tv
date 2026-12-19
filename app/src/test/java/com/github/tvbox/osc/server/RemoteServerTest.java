@@ -107,6 +107,22 @@ public class RemoteServerTest {
         }
     }
 
+    @Test
+    public void publicPageResourcesAreWhitelisted() {
+        // 推送页面自身要能打开（否则带令牌的二维码地址也加载不了 js/css）
+        assertTrue(RemoteServer.isPublicPageResource("/"));
+        assertTrue(RemoteServer.isPublicPageResource("/index.html"));
+        assertTrue(RemoteServer.isPublicPageResource("/script.js"));
+        assertTrue(RemoteServer.isPublicPageResource("/style.css"));
+        // 涉及数据的 GET 接口必须要求令牌（同网段其他设备不能直接读文件/走代理）
+        assertFalse(RemoteServer.isPublicPageResource("/file/"));
+        assertFalse(RemoteServer.isPublicPageResource("/proxy"));
+        assertFalse(RemoteServer.isPublicPageResource("/dns-query"));
+        assertFalse(RemoteServer.isPublicPageResource("/dash/proxy.mpd"));
+        assertFalse(RemoteServer.isPublicPageResource("/media"));
+        assertFalse(RemoteServer.isPublicPageResource("/m3u8"));
+    }
+
     private static void deleteRecursively(Path root) throws IOException {
         if (!Files.exists(root)) return;
         try (java.util.stream.Stream<Path> paths = Files.walk(root)) {

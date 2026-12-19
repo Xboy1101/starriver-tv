@@ -2,6 +2,28 @@
 
 本文件顶部是本分支（星河 TV）的变更；下方「上游历史」保留 Summer TV v1.0.17 – v1.0.24 的原始记录，供追溯。
 
+## v2.3.24（搜索体验修复 + v2.3.23 复核补丁）
+
+来源：Muse 搜索专项修复包 `SRTV-fixed-2c1551e-20261219.zip`（基于 v2.3.22 快照，已合到 v2.3.23 底座），
+加 `docs/REVIEW-20261219.md` 复核后确认的补丁；包内旧的版本号/CHANGELOG/release.sh 元数据不用。
+
+### 搜索
+
+- 搜索截止时间 12 秒 → 20 秒（普通搜索 + 快搜）；type-3 搜索线程池 8 → 12。
+- 普通搜索与快搜一致：按站点质量评分排序派发，高分站点先搜，不再「好源轮不到就截止」。
+- 探测兜底：第一批结果回来 8 秒后仍无一条测通，就回退显示全部结果（不再一直扣着「搜不出来」）。
+- 本地勾选的站点过滤表与当前配置对不上（换了配置、key 全变）时按全选重建，避免搜什么都无结果。
+- 纯字母查询（拼音首字母 XZJCF / 全拼 chen mo）直接信任站点匹配结果，不再被包含式相关性过滤误杀。
+
+### 安全 / 健壮性（来自 REVIEW-20261219 复核）
+
+- 推送服务 GET 接口加 token 校验：仅 `/`、`/index.html`、css/js/favicon 免 token，其余（`/file/`、`/proxy`、
+  `/dns-query`、`/dash/` 等）只允许本机回环（播放器自身）或带 `X-Push-Token`/`?token=` 的请求。
+- `/action` 缺参数不再 `.trim()` 空指针；`/upload` 请求体加 512MB 上限（按 Content-Length 先拦）。
+- `CustomWebReceiver` 改为 `exported=false`（功能已空壳）。
+- 复核更正：REVIEW 的 H1「推送二维码不带 token」是误报 —— `ControlManager.getAddress(false)` 走
+  `getServerAddress()`（`getServerAddress(true)`，带 token）。
+
 ## v2.3.23（全量代码审查修复 + 磁力缓存后台清理）
 
 来源：2026-12-18 全量代码审查（提交 `6419268` 及后续 Thunder 清理改造）。共修 41 项缺陷，明细见审计报告；

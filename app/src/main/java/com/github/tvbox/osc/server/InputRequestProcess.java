@@ -28,6 +28,12 @@ public class InputRequestProcess implements RequestProcess {
         return false;
     }
 
+    /** 缺参数时返回空串：旧写法直接 .trim()，缺参数会 NPE（被外层兜成 400 BAD REQUEST: null）。 */
+    private static String param(Map<String, String> params, String key) {
+        String v = params == null ? null : params.get(key);
+        return v == null ? "" : v.trim();
+    }
+
     @Override
     public NanoHTTPD.Response doResponse(NanoHTTPD.IHTTPSession session, String fileName, Map<String, String> params, Map<String, String> files) {
         DataReceiver mDataReceiver = remoteServer.getDataReceiver();
@@ -38,33 +44,33 @@ public class InputRequestProcess implements RequestProcess {
 
                     switch (action) {
                         case "search": {
-                            mDataReceiver.onTextReceived(params.get("word").trim());
+                            mDataReceiver.onTextReceived(param(params, "word"));
                             break;
                         }
                         case "api": {
-                            mDataReceiver.onApiReceived(params.get("url").trim());
+                            mDataReceiver.onApiReceived(param(params, "url"));
                             break;
                         }
                         case "live": {
-                            mDataReceiver.onLiveReceived(params.get("url").trim());
+                            mDataReceiver.onLiveReceived(param(params, "url"));
                             break;
                         }
                         case "epg": {
-                            mDataReceiver.onEpgReceived(params.get("url").trim());
+                            mDataReceiver.onEpgReceived(param(params, "url"));
                             break;
                         }
                         case "proxys": {
-                            mDataReceiver.onProxysReceived(params.get("url").trim());
+                            mDataReceiver.onProxysReceived(param(params, "url"));
                             break;
                         }
                         case "push": {
                             // 暂未实现
-                            mDataReceiver.onPushReceived(params.get("url").trim());
+                            mDataReceiver.onPushReceived(param(params, "url"));
                             break;
                         }
                         case "mirror": {
                             //推送当前电影、电视剧……
-                            mDataReceiver.onMirrorReceived(params.get("id").trim(), params.get("sourceKey").trim());
+                            mDataReceiver.onMirrorReceived(param(params, "id"), param(params, "sourceKey"));
                             return RemoteServer.createPlainTextResponse(NanoHTTPD.Response.Status.OK, "mirrored");
                         }
                     }

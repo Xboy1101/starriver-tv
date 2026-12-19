@@ -234,6 +234,25 @@ public class RemoteServer extends NanoHTTPD {
         return isTokenValid(expected, session.getParms().get("token"));
     }
 
+    /** 本机（播放器自己）发起的请求，例如 127.0.0.1 的 /proxy、/dns-query、/dash。 */
+    private boolean isLoopbackClient(IHTTPSession session) {
+        try {
+            String remote = session.getRemoteIpAddress();
+            if (remote == null || remote.isEmpty()) return false;
+            return InetAddress.getByName(remote).isLoopbackAddress();
+        } catch (Throwable th) {
+            return false;
+        }
+    }
+
+    /** 推送页面自身用到的静态资源（不含任何数据），不要求令牌。 */
+    static boolean isPublicPageResource(String fileName) {
+        return "/".equals(fileName) || "/index.html".equals(fileName)
+                || "/style.css".equals(fileName) || "/ui.css".equals(fileName)
+                || "/jquery.js".equals(fileName) || "/script.js".equals(fileName)
+                || "/favicon.ico".equals(fileName);
+    }
+
     private Response getProxy(Object[] rs){
         try {
             if (rs[0] instanceof NanoHTTPD.Response) return (NanoHTTPD.Response) rs[0];
@@ -282,6 +301,12 @@ public class RemoteServer extends NanoHTTPD {
                 fileName = fileName.substring(0, fileName.indexOf('?'));
             }
             if (session.getMethod() == Method.GET) {
+                // 页面静态资源本身不含数据，任意局域网设备都能打开（没令牌时页面上的提交会被 403 拒绝）；
+                // 其余 GET 接口（文件浏览、代理、DoH、dash 等）只允许本机（播放器自身）或带令牌的请求访问
+                if (!isPublicPageResource(fileName) && !isLoopbackClient(session) && !isAuthorized(session)) {
+                    return NanoHTTPD.newFixedLengthResponse(Response.Status.FORBIDDEN,
+                            NanoHTTPD.MIME_PLAINTEXT, "forbidden: push token required");
+                }
                 for (RequestProcess process: getRequestList) {
                     if (process.isRequest(session, fileName)) {
                         return process.doResponse(session, fileName, session.getParms(), null);
@@ -367,6 +392,17 @@ public class RemoteServer extends NanoHTTPD {
                                     session.getHeaders().put("content-type", "multipart/form-data; charset=utf-8; " + boundary);
                                 }
                             }
+                        }
+                    }
+                    // 上传体积上限：NanoHTTPD 会把请求体先落到临时目录，按 Content-Length 先拦一道
+                    String contentLength = session.getHeaders().get("content-length");
+                    if (contentLength != null) {
+                        try {
+                            if (Long.parseLong(contentLength.trim()) > MAX_POST_BYTES) {
+                                return NanoHTTPD.newFixedLengthResponse(Response.Status.BAD_REQUEST,
+                                        NanoHTTPD.MIME_PLAINTEXT, "request too large");
+                            }
+                        } catch (NumberFormatException ignored) {
                         }
                     }
                     session.parseBody(files);
@@ -630,6 +666,8 @@ public class RemoteServer extends NanoHTTPD {
 
     /** 单个上传的压缩包最多解压出这么多字节，防止压缩包把电视存储写满。 */
     private static final long MAX_UNZIP_BYTES = 512L * 1024 * 1024;
+    /** 单个上传请求（含 multipart 原始请求体）的上限 */
+    private static final long MAX_POST_BYTES = 512L * 1024 * 1024;
 
     /** 把一个条目写到磁盘，返回写入字节数；超过 {@code limit} 立即中止。 */
     long extractFile(InputStream inputStream, String destFilePath, long limit) throws IOException {
