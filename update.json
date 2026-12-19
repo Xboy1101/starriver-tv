@@ -1,23 +1,23 @@
 {
- "versionCode": 62,
- "versionName": "2.3.26",
+ "versionCode": 63,
+ "versionName": "2.3.27",
  "forceUpdate": false,
- "releaseNote": "内置央视/卫视直播源（live.ysp 本地网关，不用配置）+ 配置弹窗可滚动",
- "apkUrl": "https://gitee.com/xboy1101/starriver-tv/releases/download/v2.3.26/StarRiverTV-v2.3.26-release-universal.apk",
- "sha256": "4f1a2e15380fdd9516bc4fe307be6344bba5faf997f60b5fe150e552d5169bef",
+ "releaseNote": "内置直播源修复：状态码 null 闪退、卫视分片重试与预取缓存、线路排序、诊断页",
+ "apkUrl": "https://gitee.com/xboy1101/starriver-tv/releases/download/v2.3.27/StarRiverTV-v2.3.27-release-universal.apk",
+ "sha256": "197602c67ee14e23a6432920957f12cf8fb7760a12b0f92f0500a5e69ade81a6",
  "apks": {
   "universalGenericNormal": {
-   "url": "https://gitee.com/xboy1101/starriver-tv/releases/download/v2.3.26/StarRiverTV-v2.3.26-release-universal.apk",
-   "sha256": "4f1a2e15380fdd9516bc4fe307be6344bba5faf997f60b5fe150e552d5169bef",
+   "url": "https://gitee.com/xboy1101/starriver-tv/releases/download/v2.3.27/StarRiverTV-v2.3.27-release-universal.apk",
+   "sha256": "197602c67ee14e23a6432920957f12cf8fb7760a12b0f92f0500a5e69ade81a6",
    "mirrors": [
-    "https://github.com/Xboy1101/starriver-tv/releases/download/v2.3.26/StarRiverTV-v2.3.26-release-universal.apk"
+    "https://github.com/Xboy1101/starriver-tv/releases/download/v2.3.27/StarRiverTV-v2.3.27-release-universal.apk"
    ]
   },
   "universalGenericPython": {
-   "url": "https://gitee.com/xboy1101/starriver-tv/releases/download/v2.3.26/StarRiverTV-v2.3.26-release-universal-python.apk",
-   "sha256": "b35ff6deec92b542deea1ec9aad560b9076c783d38451568f677f932b3e59687",
+   "url": "https://gitee.com/xboy1101/starriver-tv/releases/download/v2.3.27/StarRiverTV-v2.3.27-release-universal-python.apk",
+   "sha256": "b482f56c0b9e8f5f0faca2a16b28b80d77905d7523e87df11964a1a8913911cf",
    "mirrors": [
-    "https://github.com/Xboy1101/starriver-tv/releases/download/v2.3.26/StarRiverTV-v2.3.26-release-universal-python.apk"
+    "https://github.com/Xboy1101/starriver-tv/releases/download/v2.3.27/StarRiverTV-v2.3.27-release-universal-python.apk"
    ]
   }
  }
