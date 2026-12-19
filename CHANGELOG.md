@@ -2,6 +2,22 @@
 
 本文件顶部是本分支（星河 TV）的变更；下方「上游历史」保留 Summer TV v1.0.17 – v1.0.24 的原始记录，供追溯。
 
+## v2.3.27（v2.3.26 内置直播源修复：卫视闪退 / 黑屏 / 分片重试）
+
+来源：Muse 包 `SRTV-fixed-42be8a2-20261219.zip`（只改了 `YspGateway.java`、`YspLive.java`，新增 `YspGatewayTest`），
+合到 v2.3.26 底座。
+
+- **修闪退**：NanoHTTPD 的 `Response.Status` 枚举没有 502/504/308/422 等码，`Status.lookup()` 返回 null，
+  塞进 Response 后在 `send()` 抛 `Error: Status can't be null`，把整个 App 带崩。新增 `statusFor()` 按码段映射，
+  永不返回 null（含 `YspGatewayTest` 覆盖 100–599）。
+- 网关 `serve()` 捕获 `Throwable`（含 Error），统一回 500 文本，不再让异常逃到 NanoHTTPD 线程。
+- 卫视播放列表 4 秒缓存；失败时保留旧清单不黑屏；分片预取首片 + 分片 RAM 缓存（48 条上限）。
+- `YspLive.httpGet` 手动跟最多 6 跳重定向（跨 http/https），头与 Range 每跳都带；分片拉取 6 次重试（120ms 起递增）；
+  上游回 206 时透传 `Content-Range`/`Accept-Ranges`/`ETag`/`Last-Modified`。
+- 卫视线路排序：`hlslive-tx` 优先、`bktlivecloud` 垫底；分片代理去掉 cctv 域名白名单（卫视分片在腾讯 CDN 上，
+  白名单会黑屏；网关只绑 127.0.0.1），只放行 http/https 协议。
+- 新增 `/diag` 诊断页：每频道最近失败原因；`YspLive.LAST_ERROR` 记录 bkliveinfo 返回码/异常。
+
 ## v2.3.26（内置央视/卫视直播源 + 配置弹窗可滚动）
 
 来源：Muse 包 `SRTV-fixed-80d6ef6-20261219.zip`（相对上一包 71103b2 只改动了下方几处），合到 v2.3.25 底座。
