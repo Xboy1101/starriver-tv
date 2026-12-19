@@ -1,23 +1,23 @@
 {
- "versionCode": 63,
- "versionName": "2.3.27",
+ "versionCode": 64,
+ "versionName": "2.3.28",
  "forceUpdate": false,
- "releaseNote": "内置直播源修复：状态码 null 闪退、卫视分片重试与预取缓存、线路排序、诊断页",
- "apkUrl": "https://gitee.com/xboy1101/starriver-tv/releases/download/v2.3.27/StarRiverTV-v2.3.27-release-universal.apk",
- "sha256": "197602c67ee14e23a6432920957f12cf8fb7760a12b0f92f0500a5e69ade81a6",
+ "releaseNote": "内置直播源节奏对齐原 APK + 限流自愈：inflight 合并/候选置顶/LRU 分片缓存/退避熔断/清晰度记忆/卫视备线/切台预取保活",
+ "apkUrl": "https://gitee.com/xboy1101/starriver-tv/releases/download/v2.3.28/StarRiverTV-v2.3.28-release-universal.apk",
+ "sha256": "5932af8844bff9aff58e8ad389c56e9628bf21a20834dd20f64e72b90af0d3c6",
  "apks": {
   "universalGenericNormal": {
-   "url": "https://gitee.com/xboy1101/starriver-tv/releases/download/v2.3.27/StarRiverTV-v2.3.27-release-universal.apk",
-   "sha256": "197602c67ee14e23a6432920957f12cf8fb7760a12b0f92f0500a5e69ade81a6",
+   "url": "https://gitee.com/xboy1101/starriver-tv/releases/download/v2.3.28/StarRiverTV-v2.3.28-release-universal.apk",
+   "sha256": "5932af8844bff9aff58e8ad389c56e9628bf21a20834dd20f64e72b90af0d3c6",
    "mirrors": [
-    "https://github.com/Xboy1101/starriver-tv/releases/download/v2.3.27/StarRiverTV-v2.3.27-release-universal.apk"
+    "https://github.com/Xboy1101/starriver-tv/releases/download/v2.3.28/StarRiverTV-v2.3.28-release-universal.apk"
    ]
   },
   "universalGenericPython": {
-   "url": "https://gitee.com/xboy1101/starriver-tv/releases/download/v2.3.27/StarRiverTV-v2.3.27-release-universal-python.apk",
-   "sha256": "b482f56c0b9e8f5f0faca2a16b28b80d77905d7523e87df11964a1a8913911cf",
+   "url": "https://gitee.com/xboy1101/starriver-tv/releases/download/v2.3.28/StarRiverTV-v2.3.28-release-universal-python.apk",
+   "sha256": "9cd2456ae4096ebaa0a608456e34ea4267348797145ff8387c7bfb428f918737",
    "mirrors": [
-    "https://github.com/Xboy1101/starriver-tv/releases/download/v2.3.27/StarRiverTV-v2.3.27-release-universal-python.apk"
+    "https://github.com/Xboy1101/starriver-tv/releases/download/v2.3.28/StarRiverTV-v2.3.28-release-universal-python.apk"
    ]
   }
  }
