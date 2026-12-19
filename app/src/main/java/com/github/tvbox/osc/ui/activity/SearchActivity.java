@@ -61,7 +61,6 @@ import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.PlayableStreamFilter;
 import com.github.tvbox.osc.util.SearchHelper;
-import com.github.tvbox.osc.util.SearchKeywords;
 import com.github.tvbox.osc.util.SearchResultMerger;
 import com.github.tvbox.osc.util.SettingsUtil;
 import com.github.tvbox.osc.util.SiteQualityStore;
@@ -310,6 +309,7 @@ public class SearchActivity extends BaseActivity {
                 keyword = split[split.length - 1];
                 etSearch.setText(keyword);
                 if (Hawk.get(HawkConfig.FAST_SEARCH_MODE, false)) {
+                    cancelSuggestionRequests();
                     Bundle bundle = new Bundle();
                     bundle.putString("title", keyword);
                     refreshSearchHistory(keyword);
@@ -358,6 +358,7 @@ public class SearchActivity extends BaseActivity {
                 FastClickCheckUtil.check(v);
                 if (!TextUtils.isEmpty(keyword)) {
                     if (Hawk.get(HawkConfig.FAST_SEARCH_MODE, false)) {
+                        cancelSuggestionRequests();
                         Bundle bundle = new Bundle();
                         bundle.putString("title", keyword);
                         refreshSearchHistory(keyword);
@@ -375,9 +376,7 @@ public class SearchActivity extends BaseActivity {
             public void onClick(View v) {
                 FastClickCheckUtil.check(v);
                 etSearch.setText("");
-                wordAdapter.setNewData(hots);
-                mGridViewWord.smoothScrollToPosition(0);
-                tHotSearchText.setText("热门搜索");
+                restoreHotWords();
                 cancel();
             }
         });
@@ -391,14 +390,21 @@ public class SearchActivity extends BaseActivity {
 
             public void afterTextChanged(Editable s) {
                 keyword = s.toString().trim();
+                // 输入变化即作废上一轮站点搜索结果，右栏切回历史，中栏出联想词；
+                // 真正搜站点只在点「搜索」或点联想词/热词时触发（Summer-Tv 模式）。
+                ++searchSerial;
+                cancel();
+                if (streamFilter != null) streamFilter.destroy();
+                if (searchResultBar != null) searchResultBar.setVisibility(View.GONE);
+                showSuccess();
+                tv_history.setVisibility(View.VISIBLE);
+                searchTips.setVisibility(View.VISIBLE);
+                llWord.setVisibility(View.VISIBLE);
+                mGridView.setVisibility(View.GONE);
                 if (TextUtils.isEmpty(keyword)) {
-                    cancel();
-                    if (streamFilter != null) streamFilter.destroy();
-                    if (searchResultBar != null) searchResultBar.setVisibility(View.GONE);
-                    tv_history.setVisibility(View.VISIBLE);
-                    searchTips.setVisibility(View.VISIBLE);
-                    llWord.setVisibility(View.VISIBLE);
-                    mGridView.setVisibility(View.GONE);
+                    restoreHotWords();
+                } else {
+                    scheduleSuggestions();
                 }
             }
         });
@@ -455,33 +461,24 @@ public class SearchActivity extends BaseActivity {
         keyboard.setOnSearchKeyListener(new SearchKeyboard.OnSearchKeyListener() {
             @Override
             public void onSearchKey(int pos, String key) {
+                // setText 会触发 afterTextChanged 防抖联想，这里不再直接 loadRec，免得一次按键发两遍请求
                 if (pos > 1) {
                     String text = etSearch.getText().toString().trim();
                     text += key;
                     etSearch.setText(text);
-                    if (text.length() > 0) {
-                        loadRec(text);
-                    }
                 } else if (pos == 1) {
                     String text = etSearch.getText().toString().trim();
                     if (text.length() > 0) {
                         text = text.substring(0, text.length() - 1);
                         etSearch.setText(text);
                     }
-                    if (text.length() > 0) {
-                        loadRec(text);
-                    }
                     if (text.length() == 0) {
-                        wordAdapter.setNewData(hots);
-                        mGridViewWord.smoothScrollToPosition(0);
-                        tHotSearchText.setText("热门搜索");
+                        restoreHotWords();
                     }
                 } else if (pos == 0) {
                     // 原"远程搜索"键（需要局域网服务）已移除，改为一键清空
                     etSearch.setText("");
-                    wordAdapter.setNewData(hots);
-                    mGridViewWord.smoothScrollToPosition(0);
-                    tHotSearchText.setText("热门搜索");
+                    restoreHotWords();
                 }
             }
         });
@@ -623,6 +620,7 @@ public class SearchActivity extends BaseActivity {
             public void onItemClick(String content) {
                 etSearch.setText(content);
                 if (Hawk.get(HawkConfig.FAST_SEARCH_MODE, false)) {
+                    cancelSuggestionRequests();
                     Bundle bundle = new Bundle();
                     bundle.putString("title", content);
                     refreshSearchHistory(content);
@@ -640,17 +638,107 @@ public class SearchActivity extends BaseActivity {
         searchPresenter = new SearchPresenter();
     }
 
-    /**
-     * 拼音联想
-     */
-    private void loadRec(String key) {
-        // 改为本地生成联想词（与快搜页的做法一致）。原实现每输入一个字符就把输入内容
-        // 明文发给第三方联想接口，与「不上传使用数据」的隐私声明冲突。
-        try {
-            wordAdapter.setNewData(new ArrayList<>(SearchKeywords.from(key)));
-        } catch (Throwable th) {
-            th.printStackTrace();
+    /** 联想防抖：停手这么久没新输入才请求，连续按键只查最后一版 */
+    private static final long SUGGEST_DEBOUNCE_MS = 250;
+    private final Handler suggestHandler = new Handler(Looper.getMainLooper());
+    /** 联想代际号：慢返回的旧请求据此丢弃，不覆盖新输入的结果 */
+    private volatile int suggestSerial = 0;
+    /** 最近一次已发出的联想关键词，相同词不重复请求 */
+    private String lastSuggestKey = "";
+    private final Runnable suggestRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing()) return;
+            String kw = keyword == null ? "" : keyword.trim();
+            if (TextUtils.isEmpty(kw)) {
+                restoreHotWords();
+                return;
+            }
+            if (kw.equals(lastSuggestKey)) return;
+            loadRec(kw);
         }
+    };
+
+    private void scheduleSuggestions() {
+        suggestHandler.removeCallbacks(suggestRunnable);
+        suggestHandler.postDelayed(suggestRunnable, SUGGEST_DEBOUNCE_MS);
+    }
+
+    /** 取消待触发+在途的联想请求（点搜索/点联想词/清空/销毁时调用） */
+    private void cancelSuggestionRequests() {
+        suggestHandler.removeCallbacks(suggestRunnable);
+        ++suggestSerial;
+        lastSuggestKey = "";
+        try {
+            OkGo.getInstance().cancelTag("search_rec");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 清空输入时恢复热词列表与「热门搜索」标题 */
+    private void restoreHotWords() {
+        cancelSuggestionRequests();
+        if (tHotSearchText != null) tHotSearchText.setText("热门搜索");
+        if (wordAdapter != null) {
+            wordAdapter.setNewData(hots.isEmpty() ? fallbackHotWords() : hots);
+        }
+        if (mGridViewWord != null) mGridViewWord.smoothScrollToPosition(0);
+    }
+
+    /**
+     * 拼音联想（Summer-Tv 同款）：每输一个字母查腾讯联想接口，
+     * 右侧列表换成「猜你想搜」的片名，点片名才真正搜站点。
+     */
+    private void loadRec(final String key) {
+        lastSuggestKey = key;
+        final int serial = ++suggestSerial;
+        try {
+            OkGo.getInstance().cancelTag("search_rec");
+        } catch (Throwable ignored) {
+        }
+        OkGo.<String>get("https://tv.aiseet.atianqi.com/i-tvbin/qtv_video/search/get_search_smart_box")
+                .tag("search_rec")
+                .params("format", "json")
+                .params("page_num", 0)
+                .params("page_size", 50)
+                .params("key", key)
+                .execute(new AbsCallback<String>() {
+                    @Override
+                    public void onSuccess(Response<String> response) {
+                        // 只接受最新一轮、且输入框仍是这个词的结果
+                        if (serial != suggestSerial || isFinishing()) return;
+                        if (keyword == null || !key.equals(keyword.trim())) return;
+                        try {
+                            ArrayList<String> recs = new ArrayList<>();
+                            JsonElement json = new Gson().fromJson(response.body(), JsonElement.class);
+                            JsonArray groupDataArr = json.getAsJsonObject()
+                                    .getAsJsonObject("data")
+                                    .getAsJsonObject("search_data")
+                                    .getAsJsonArray("vecGroupData")
+                                    .get(0).getAsJsonObject()
+                                    .getAsJsonArray("group_data");
+                            for (JsonElement groupDataElement : groupDataArr) {
+                                String keywordTxt = groupDataElement.getAsJsonObject()
+                                        .getAsJsonObject("dtReportInfo")
+                                        .getAsJsonObject("reportData")
+                                        .get("keyword_txt").getAsString().trim();
+                                if (!keywordTxt.isEmpty() && !recs.contains(keywordTxt)) {
+                                    recs.add(keywordTxt);
+                                }
+                            }
+                            tHotSearchText.setText("猜你想搜");
+                            wordAdapter.setNewData(recs);
+                            mGridViewWord.smoothScrollToPosition(0);
+                        } catch (Throwable th) {
+                            th.printStackTrace();
+                        }
+                    }
+
+                    @Override
+                    public String convertResponse(okhttp3.Response response) throws Throwable {
+                        return response.body() == null ? "" : response.body().string();
+                    }
+                });
     }
 
     private void initData() {
@@ -671,45 +759,118 @@ public class SearchActivity extends BaseActivity {
                 search(title);
             }
         }
-        // 加载热词
-        if (hots.size() != 0) {
-            wordAdapter.setNewData(hots);
+        // 加载热词：腾讯旧热搜接口 node.video.qq.com/x/api/hot_search 已 404，
+        // 改用豆瓣 Rexxar 热播（与首页 DoubanCatalog 同源），先垫兜底词保证不空白。
+        if (!hots.isEmpty()) {
+            if (TextUtils.isEmpty(keyword)) wordAdapter.setNewData(hots);
             return;
         }
-        OkGo.<String>get("https://node.video.qq.com/x/api/hot_search")
-                .params("channdlId", "0")
-                .params("_", System.currentTimeMillis())
+        if (TextUtils.isEmpty(keyword)) wordAdapter.setNewData(fallbackHotWords());
+        loadHotWords();
+    }
+
+    /** 内置兜底热词：热词接口全挂时也不让「热门搜索」空白 */
+    private static ArrayList<String> fallbackHotWords() {
+        return rankedHotWords(Arrays.asList(
+                "庆余年", "狂飙", "繁花", "三体", "哪吒之魔童闹海",
+                "流浪地球2", "唐朝诡事录", "长安的荔枝", "漂白", "无忧渡"));
+    }
+
+    /** 给热词加名次前缀（点击时按 \uFEFF 切回片名，与上游一致） */
+    private static ArrayList<String> rankedHotWords(List<String> titles) {
+        List<String> emoji;
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.N)
+            emoji = Arrays.asList(" ❶ ", " ❷ ", " ❸ ", " ❹ ", " ❺ ", " ❻ ", " ❼ ", " ❽ ", " ❾ ", " ❿ ",
+                    " ⑪ ", " ⑫ ", " ⑬ ", " ⑭ ", " ⑮ ", " ⑯ ", " ⑰ ", " ⑱ ", " ⑲ ", " ⑳ ");
+        else
+            emoji = Arrays.asList("\uD83E\uDD47", "\uD83E\uDD48", "\uD83E\uDD49", " ❹ ", " ❺ ", " ❻ ", " ❼ ", " ❽ ", " ❾ ", " ❿ ",
+                    " ⑪ ", " ⑫ ", " ⑬ ", " ⑭ ", " ⑮ ", " ⑯ ", " ⑰ ", " ⑱ ", " ⑲ ", " ⑳ ");
+        ArrayList<String> ranked = new ArrayList<>();
+        for (String title : titles) {
+            if (title == null) continue;
+            String t = title.trim();
+            if (t.isEmpty() || ranked.size() >= emoji.size()) continue;
+            boolean dup = false;
+            for (String r : ranked) {
+                if (r.endsWith("\uFEFF" + t)) { dup = true; break; }
+            }
+            if (!dup) ranked.add(emoji.get(ranked.size()) + "\uFEFF" + t);
+        }
+        return ranked;
+    }
+
+    /** 豆瓣热播电视剧+电影各取 10 条交错成热词；两路都失败就保留兜底词 */
+    private void loadHotWords() {
+        final List<String> tvTitles = new ArrayList<>();
+        final List<String> movieTitles = new ArrayList<>();
+        final AtomicInteger pending = new AtomicInteger(2);
+        fetchDoubanHot("tv", "电视剧", tvTitles, pending, movieTitles);
+        fetchDoubanHot("movie", "", movieTitles, pending, tvTitles);
+    }
+
+    private void fetchDoubanHot(final String kind, String tags, final List<String> sink,
+                                final AtomicInteger pending, final List<String> other) {
+        String url = "https://m.douban.com/rexxar/api/v2/" + kind + "/recommend?start=0&count=20&sort=U"
+                + (tags.isEmpty() ? "" : "&tags=" + android.net.Uri.encode(tags));
+        OkGo.<String>get(url)
+                .tag("hot_search")
+                .headers("User-Agent",
+                        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+                .headers("Referer", "https://m.douban.com/movie/")
                 .execute(new AbsCallback<String>() {
                     @Override
                     public void onSuccess(Response<String> response) {
                         try {
-                            JsonObject mapResult = JsonParser.parseString(response.body())
-                                    .getAsJsonObject()
-                                    .get("data").getAsJsonObject()
-                                    .get("mapResult").getAsJsonObject();
-                            List<String> emoji;
-                            if(Build.VERSION.SDK_INT <= Build.VERSION_CODES.N)
-                                emoji = Arrays.asList(" ❶ "," ❷ "," ❸ "," ❹ "," ❺ "," ❻ "," ❼ "," ❽ "," ❾ "," ❿ "," ⑪ "," ⑫ "," ⑬ "," ⑭ "," ⑮ "," ⑯ "," ⑰ "," ⑱ "," ⑲ "," ⑳ ");
-                             else
-                                emoji = Arrays.asList("\uD83E\uDD47","\uD83E\uDD48","\uD83E\uDD49"," ❹ "," ❺ "," ❻ "," ❼ "," ❽ "," ❾ "," ❿ "," ⑪ "," ⑫ "," ⑬ "," ⑭ "," ⑮ "," ⑯ "," ⑰ "," ⑱ "," ⑲ "," ⑳ ");
-                            JsonArray itemList = mapResult.get("0").getAsJsonObject()
-                                    .get("listInfo").getAsJsonArray();
-                            for (int i = 0; i < 10; i++) {
-                                JsonObject obj = itemList.get(i).getAsJsonObject();
-                                String hotKey = obj.get("title").getAsString().trim().replaceAll("<|>|《|》|-", "").split(" ")[0];
-                                hots.add(emoji.get(i) + "\uFEFF" + hotKey);
+                            JsonObject root = JsonParser.parseString(response.body()).getAsJsonObject();
+                            JsonArray items = root.getAsJsonArray("items");
+                            if (items != null) {
+                                for (JsonElement ele : items) {
+                                    if (!ele.isJsonObject()) continue;
+                                    JsonElement title = ele.getAsJsonObject().get("title");
+                                    if (title != null && !title.isJsonNull()) {
+                                        String t = title.getAsString().trim();
+                                        if (!t.isEmpty() && !sink.contains(t)) sink.add(t);
+                                    }
+                                    if (sink.size() >= 10) break;
+                                }
                             }
-                            wordAdapter.setNewData(hots);
                         } catch (Throwable th) {
                             th.printStackTrace();
                         }
+                        finishHotWords(pending, sink, other, kind);
+                    }
+
+                    @Override
+                    public void onError(Response<String> response) {
+                        super.onError(response);
+                        finishHotWords(pending, sink, other, kind);
                     }
 
                     @Override
                     public String convertResponse(okhttp3.Response response) throws Throwable {
-                        return response.body().string();
+                        return response.body() == null ? "" : response.body().string();
                     }
                 });
+    }
+
+    private void finishHotWords(AtomicInteger pending, List<String> sink, List<String> other, String kind) {
+        if (pending.decrementAndGet() != 0 || isFinishing()) return;
+        // 电视剧与电影交错，凑满 20 条
+        List<String> tv = "tv".equals(kind) ? sink : other;
+        List<String> movie = "tv".equals(kind) ? other : sink;
+        List<String> merged = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            if (i < tv.size()) merged.add(tv.get(i));
+            if (i < movie.size()) merged.add(movie.get(i));
+        }
+        if (merged.isEmpty()) return; // 接口全挂：保留已垫上的兜底词，下次进页面再试
+        hots = rankedHotWords(merged);
+        // 用户已经在输字看联想了就别覆盖，等他清空时 restoreHotWords 会用上
+        if (TextUtils.isEmpty(keyword) && wordAdapter != null) {
+            tHotSearchText.setText("热门搜索");
+            wordAdapter.setNewData(hots);
+            mGridViewWord.smoothScrollToPosition(0);
+        }
     }
 
     private void refreshQRCode() {
@@ -852,6 +1013,8 @@ public class SearchActivity extends BaseActivity {
     };
 
     private void search(String title) {
+        // 真正搜站点时联想请求作废，免得慢返回盖掉结果区
+        cancelSuggestionRequests();
         // 代际号自增：此后旧一轮的所有结果事件都作废
         final int serial = ++searchSerial;
         // 新一次搜索：先把上一轮节流中的质量记录落盘，再丢弃上一轮标题缓存
@@ -1009,6 +1172,11 @@ public class SearchActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        cancelSuggestionRequests();
+        try {
+            OkGo.getInstance().cancelTag("hot_search");
+        } catch (Throwable ignored) {
+        }
         super.onDestroy();
         if (streamFilter != null) {
             streamFilter.destroy();
