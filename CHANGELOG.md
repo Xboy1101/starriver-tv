@@ -2,6 +2,16 @@
 
 本文件顶部是本分支（星河 TV）的变更；下方「上游历史」保留 Summer TV v1.0.17 – v1.0.24 的原始记录，供追溯。
 
+## v2.3.26（内置央视/卫视直播源 + 配置弹窗可滚动）
+
+来源：Muse 包 `SRTV-fixed-80d6ef6-20261219.zip`（相对上一包 71103b2 只改动了下方几处），合到 v2.3.25 底座。
+
+- 新增 `live/ysp/` 内置直播源（YspCrypto / YspChannels / YspLive / YspGateway）：本地网关只绑 127.0.0.1
+  （8767 起自动找空闲端口），央视走 OTTCN 302 直连 CDN、卫视经网关重写 m3u8 分片，分片代理只放行 cctv 域名。
+  `LiveRepository` 把内置央视/卫视条目并入直播源（排最前，网关起不来时静默跳过，不影响其他来源），**不用填配置就有央视/卫视**。
+- `dialog_api.xml` 配置弹窗内容加 ScrollView（原来固定 460 高度，改为可滚动 + match_parent）。
+- 新测试 `YspCryptoTest`（5 个用例），总测试 177 个。
+
 ## v2.3.25（搜索联想与热词改版）
 
 来源：Muse 更新包 `SRTV-fixed-71103b2-20261219.zip`（v2.3.22 快照；相对上一包 2c1551e 只改了 `SearchActivity.java`），
