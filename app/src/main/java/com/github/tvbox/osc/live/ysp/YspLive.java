@@ -7,6 +7,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -475,43 +476,115 @@ final class YspLive {
         return httpGet(url, headers, readTimeoutMs, null);
     }
 
+    /** 单个响应体上限：清单/接口几十 KB，分片几 MB，64MiB 足够；超了按失败 */
+    private static final int MAX_BODY_BYTES = 64 * 1024 * 1024;
+
+    /**
+     * 只许 http/https 公网地址。分片域名不能做央视白名单（卫视分片在
+     * 腾讯等 CDN 上，拦了就黑屏），但重定向/清单把网关带去
+     * 127.0.0.1、内网地址必须挡——网关只绑本机，不能变成内网探针。
+     */
+    static boolean publicUrlAllowed(String url) {
+        try {
+            URL parsed = new URL(url);
+            String protocol = parsed.getProtocol();
+            if (!"http".equals(protocol) && !"https".equals(protocol)) return false;
+            String host = parsed.getHost().toLowerCase(java.util.Locale.ROOT);
+        // getHost() 对 IPv6 字面量带方括号（[::1]），合法主机名还可能有根域尾点（127.0.0.1.）；
+        // 不先归一，下面是判不出回环/链路本地的。
+        if (host.startsWith("[") && host.endsWith("]")) {
+            host = host.substring(1, host.length() - 1);
+        }
+        while (host.endsWith(".")) host = host.substring(0, host.length() - 1);
+        if (host.isEmpty() || host.equals("localhost")
+                || host.endsWith(".localhost") || host.endsWith(".local")) {
+            return false;
+        }
+        // 统一交给 InetAddress 归一成地址再判：IPv6 字面量、数字简写
+        // （2130706433 / 127.1 这类会被解析成 127.0.0.1 的写法）都拦得住。
+        java.net.InetAddress[] addrs;
+        try {
+            addrs = java.net.InetAddress.getAllByName(host);
+        } catch (java.net.UnknownHostException e) {
+            // 解析不了的域名：连接时自然失败，不当内网地址拦
+            return true;
+        }
+        for (java.net.InetAddress addr : addrs) {
+            if (addr.isLoopbackAddress() || addr.isAnyLocalAddress()
+                    || addr.isLinkLocalAddress() || addr.isSiteLocalAddress()
+                    || addr.isMulticastAddress()) {
+                return false;
+            }
+            byte[] b = addr.getAddress();
+            if (b.length == 4) {
+                int a0 = b[0] & 0xff, a1 = b[1] & 0xff;
+                // 100.64/10 运营商级 NAT 内网段（isSiteLocalAddress 不管这段）
+                if (a0 == 100 && a1 >= 64 && a1 <= 127) return false;
+            } else if (b.length == 16) {
+                // fc00::/7 唯一本地地址（isSiteLocalAddress 只认已废弃的 fec0::/10）
+                if ((b[0] & 0xfe) == 0xfc) return false;
+            }
+        }
+        return true;
+        } catch (Throwable th) {
+            return false;
+        }
+    }
+
     static HttpResult httpGet(String url, String[][] headers, int readTimeoutMs, String range)
             throws Exception {
         // 手动跟重定向（照原 APK n.g）：HttpURLConnection 自动跟随不跨
         // https<->http 协议，playurl 若 302 到 http CDN 会直接拿到 302 空体，
         // 清单判定失败、卫视黑屏。手动跟最多 6 跳，头和 Range 每跳都带。
+        // 每跳校验目标是公网 http/https，CDN 重定向跳内网直接停。
         String current = url;
         for (int hop = 0; hop <= 6; hop++) {
-            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
-            conn.setConnectTimeout(6000);
-            conn.setReadTimeout(readTimeoutMs);
-            conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("Connection", "close");
-            for (String[] h : headers) conn.setRequestProperty(h[0], h[1]);
-            if (range != null && !range.isEmpty()) conn.setRequestProperty("Range", range);
-            HttpResult result = new HttpResult();
-            result.code = conn.getResponseCode();
-            result.finalUrl = current;
-            result.contentType = conn.getContentType();
-            result.contentRange = conn.getHeaderField("Content-Range");
-            result.acceptRanges = conn.getHeaderField("Accept-Ranges");
-            result.etag = conn.getHeaderField("ETag");
-            result.lastModified = conn.getHeaderField("Last-Modified");
-            String location = conn.getHeaderField("Location");
-            InputStream in = result.code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            if (in != null) {
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                byte[] buf = new byte[16384];
-                int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                in.close();
-                result.body = out.toByteArray();
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(current).openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(readTimeoutMs);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("Connection", "close");
+                for (String[] h : headers) conn.setRequestProperty(h[0], h[1]);
+                if (range != null && !range.isEmpty()) {
+                    conn.setRequestProperty("Range", range);
+                }
+                HttpResult result = new HttpResult();
+                result.code = conn.getResponseCode();
+                result.finalUrl = current;
+                result.contentType = conn.getContentType();
+                result.contentRange = conn.getHeaderField("Content-Range");
+                result.acceptRanges = conn.getHeaderField("Accept-Ranges");
+                result.etag = conn.getHeaderField("ETag");
+                result.lastModified = conn.getHeaderField("Last-Modified");
+                String location = conn.getHeaderField("Location");
+                InputStream rawIn = result.code >= 400
+                        ? conn.getErrorStream() : conn.getInputStream();
+                if (rawIn != null) {
+                    try (InputStream in = rawIn) {
+                        ByteArrayOutputStream out = new ByteArrayOutputStream();
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            if (out.size() + n > MAX_BODY_BYTES) {
+                                throw new IOException("body too large");
+                            }
+                            out.write(buf, 0, n);
+                        }
+                        result.body = out.toByteArray();
+                    }
+                }
+                if (result.code < 300 || result.code >= 400
+                        || location == null || hop == 6) {
+                    return result;
+                }
+                String next = new URL(new URL(current), location).toString();
+                if (!publicUrlAllowed(next)) return result;
+                current = next;
+            } finally {
+                if (conn != null) conn.disconnect();
             }
-            conn.disconnect();
-            if (result.code < 300 || result.code >= 400 || location == null || hop == 6) {
-                return result;
-            }
-            current = new URL(new URL(current), location).toString();
         }
         throw new IllegalStateException("too many redirects");
     }

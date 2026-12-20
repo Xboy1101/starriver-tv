@@ -2,6 +2,31 @@
 
 本文件顶部是本分支（星河 TV）的变更；下方「上游历史」保留 Summer TV v1.0.17 – v1.0.24 的原始记录，供追溯。
 
+## v2.3.30（内置直播源稳定性 + 播放器清单畸形回退 + 内网地址防护）
+
+来源：Muse 包 `SRTV-fixed-5a15184-20261220.zip`。相对上一包（b6b291c）改了 `ysp/YspGateway.java`、
+`ysp/YspLive.java`、`YspGatewayTest.java`、`ui/fragment/PlayFragment.java`、`ExoMediaPlayer.java`、`README.md`。
+
+### 内置直播源
+- 旧清单兜底加上限：卫视 2 分钟、央视 60 秒，超限回 502/302 让播放器换备线（此前一直回过期清单会卡死）；
+  央视清单刷新失败后歇 15 秒（防播放器轮询每轮打 CDN）。
+- 央视清单候选全 401/403 视为签名过期，清签名缓存重取。
+- 备线按清晰度隔离：`BK_ALT_ORIGINS` 键 `key|defn`；`/bk2/` 备线缓存与退避独立（cacheKey `key#hd`），
+  备线成功不改主线清晰度偏好；`/seg?...&d=fhd|hd` 传清晰度；无备线时只重试原地址一次（不再拿同 URL 填满 6 次白等 90 秒），最多 6 个候选。
+- 只有无 Range 请求才命中完整分片缓存（`isFullRequest`；`bytes=0-` 不算完整请求）。
+- HTTP 3xx 统一回 `FOUND`（302；`REDIRECT` 是 301，签名地址不能记死）。
+- `YspLive`：响应体上限 64MiB；重定向每跳校验目标必须是公网 http/https（`publicUrlAllowed`）——
+  挡 127/10/172.16/192.168/169.254/100.64、IPv6 回环/链路本地/ULA、localhost/.local，跳内网直接停。
+- **复核补充**：`publicUrlAllowed` 原实现按字符串前缀判，`[::1]`（URL.getHost 带方括号）、`127.0.0.1.`（尾点）、
+  `2130706433`/`127.1`（数字简写）均可绕过；已改为去括号/尾点后交 `InetAddress.getAllByName` 归一判所有解析地址，
+  并补 6 个单测。
+
+### 播放器
+- `PlayFragment`：清单畸形（含 `#EXTM3U` 的 Exo 英文报错）显示中文提示「播放源返回的不是有效视频清单，正在换线/换源」。
+- `ExoMediaPlayer`：`ERROR_CODE_PARSING_MANIFEST_MALFORMED`(3001) 且**尚未出帧**时也回退渐进式再试（标 m3u8 实为 MP4/FLV 直链）；
+  已出帧不走此回退。
+- README：内置直播源描述、隐私声明补「内置央视/卫视取流向央视频/CDN 的请求」、测试数改为 185/35。
+
 ## v2.3.29（内置直播源：卫视 backurl 真备线 + 央视清单代理）
 
 来源：Muse 包 `SRTV-fixed-b6b291c-20261220.zip`（交接 `srtv-dsh-handover-20261220-b6b291c.md`）。
