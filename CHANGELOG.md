@@ -2,6 +2,26 @@
 
 本文件顶部是本分支（星河 TV）的变更；下方「上游历史」保留 Summer TV v1.0.17 – v1.0.24 的原始记录，供追溯。
 
+## v2.3.29（内置直播源：卫视 backurl 真备线 + 央视清单代理）
+
+来源：Muse 包 `SRTV-fixed-b6b291c-20261220.zip`（交接 `srtv-dsh-handover-20261220-b6b291c.md`）。
+相对上一包（7d464b1）只改 `ysp/YspGateway.java`、`ysp/YspLive.java`、`ysp/YspGatewayTest.java`（+2 用例）。
+借 ds.xinghe.tv 5.2.5 的外围改进，核心算法/密钥/频道表/参数没动。
+
+### 卫视 backurl 真备线
+- bkliveinfo 响应里除 `playurl` 外按字段解析 `backurl_list` / `backurlList` 数组与 `backurl`（分号/逗号分隔），
+  递归字段解析 + 正则兜底；域名只认央视系（cctv.cn/com、cctvpic、citvc、yangshipin、cntv）——
+  此前只扫 `.cctv.`，citvc/cntv 上的 backurl 会漏。
+- 解析保存响应里的 `http_header`（uid / user-agent，只留可打印 ASCII），拉清单与分片请求都合并带上（下发 UA 覆盖写死的 qqlive）。
+- 分片级换 origin：按路径首段相同找同频道其它 CDN origin（altHosts），分片拉取失败逐个换 origin 拼同一路径重试
+  （带 http_header，单次超时 3.5s/6s/10s，总尝试 6 次，退避/熔断/节流保留），候选不够补原地址；分片改写带 `&k=频道`。
+- 「央视频HD」`/bk2/` 备线保留作下一层。
+
+### 央视清单代理
+- `/cctvN.m3u8` 不再直接 302：网关带 UA 拉签名清单并校验 `#EXTM3U+#EXTINF`，把分片行/URI 属性绝对化到 CDN 直连；
+  4 秒缓存 + 同频道刷新合并（coalesce）；失败给旧清单 → 302 签名地址 → 302 央视频备线。
+- 翻台防抖期间也预取央视清单；`/diag` 补 backurl origins 数、当前台备线 origin、央视清单缓存数。
+
 ## v2.3.28（内置直播源节奏对齐原 APK + 限流自愈优化）
 
 来源：Muse 包 `SRTV-fixed-7d464b1-20261219.zip`（交接 `srtv-dsh-handover-20261219-7d464b1.md`）。
